@@ -2,4 +2,15 @@
 zig-out/
 zig-pkg/
 .DS_Store
+**/.DS_Store
 __pycache__/
+**/__pycache__/**
+*.pyc
+**/discard*
+nocheck.md
+**/deleteme*
+.env
+debug.env
+*.log
+# Lists of real values to search for stay outside Git (see CONTRIBUTING.md).
+LOCAL-ONLY*
