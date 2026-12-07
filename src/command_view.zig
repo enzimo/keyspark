@@ -1,6 +1,7 @@
 //! Command lists, details, forms, and confirmations drawn in the launcher.
 //! The native controller receives local events from keyboard and field input.
 const std = @import("std");
+const font = @import("font.zig");
 const nanoui = @import("nanoui");
 const ui = nanoui.ui;
 const model = @import("command_model.zig");
@@ -700,7 +701,7 @@ pub const Ext = struct {
             if (r.clicked()) e.run(a);
             ui.text(c, a.title, .{ .size = 13.5, .weight = .medium, .color = p.text });
             ui.spacer(c);
-            if (i == 0) ui.kbd(c, "↩") else if (i == 1) ui.kbd(c, results.mod ++ "↩");
+            if (i == 0) font.kbd(c, "↩") else if (i == 1) font.kbd(c, results.mod ++ "↩");
             r.end();
         }
     }
@@ -720,21 +721,21 @@ pub const Ext = struct {
         ui.spacer(c);
         if (e.asking) {
             ui.text(c, e.ask_primary[0..e.ask_primary_len], .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
-            ui.kbd(c, "↩");
+            font.kbd(c, "↩");
             ui.div(c).w(1).h(14).bg(p.hair).end();
             ui.text(c, "Cancel", .{ .size = 12, .color = p.sub.alpha(0.8) });
-            ui.kbd(c, "esc");
+            font.kbd(c, "esc");
             return;
         }
         if (acts.len == 0) return;
         const v = e.view;
         const form_view = v != null and v.?.isForm();
         ui.text(c, acts[0].title, .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
-        ui.kbd(c, if (form_view and hasArea(v.?)) results.mod ++ "↩" else "↩");
+        font.kbd(c, if (form_view and hasArea(v.?)) results.mod ++ "↩" else "↩");
         if (acts.len > 1) {
             ui.div(c).w(1).h(14).bg(p.hair).end();
             ui.text(c, "Actions", .{ .size = 12, .color = p.sub.alpha(0.8) });
-            ui.kbd(c, results.mod ++ "K");
+            font.kbd(c, results.mod ++ "K");
         }
     }
 };

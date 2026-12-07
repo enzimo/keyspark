@@ -32,6 +32,7 @@ pub fn setup(app: *nanoui.App, w: *nanoui.Window, s: *view.Nanolight, h: f32) vo
     s.window_fades = true;
     objc.msg(void, w.nswindow, "setHasShadow:", .{objc.NO});
     glass = backdrop(w, 18, h);
+    watchAppearance(app, w);
     if (w.surface) |surface| {
         surface.after_frame = afterFrame;
         // Pinyin's candidates over the panel, not behind it (#39).
@@ -124,6 +125,27 @@ fn afterFrame(_: ?*anyopaque, s: *nanoui.Surface) bool {
     wanted = null;
     page_to = null;
     return true;
+}
+
+/// The window the system's light or dark mode redraws.
+var themed_window: ?*nanoui.Window = null;
+
+/// Watches NSApplication.effectiveAppearance via KVO so switching macOS light/dark
+/// redraws the Nanosans-themed panel immediately.
+fn watchAppearance(app: *nanoui.App, w: *nanoui.Window) void {
+    themed_window = w;
+    const pool = objc.Pool.push();
+    defer pool.pop();
+    const cls = objc.defineClass(.{
+        .name = "KeysparkAppearanceWatch",
+        .methods = &.{.{ .name = "observeValueForKeyPath:ofObject:change:context:", .imp = &appearanceChanged, .types = "v@:@@@^v" }},
+    });
+    const watcher = objc.msg(objc.Object, cls, "new", .{});
+    objc.msg(void, app.nsapp, "addObserver:forKeyPath:options:context:", .{ watcher, objc.nsString("effectiveAppearance"), @as(objc.NSUInteger, 0), @as(?*anyopaque, null) });
+}
+
+fn appearanceChanged(_: objc.Object, _: objc.SEL, _: objc.Object, _: objc.Object, _: ?objc.Object, _: ?*anyopaque) callconv(.c) void {
+    if (themed_window) |w| requestFrame(w);
 }
 
 /// Whether the panel has the keys.

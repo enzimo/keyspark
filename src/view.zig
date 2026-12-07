@@ -3,6 +3,7 @@
 //! rows, the selection a grey step that slides between them. Nothing moves
 //! while nothing happens: frames come from keys, and from height settling.
 const std = @import("std");
+const font = @import("font.zig");
 const nanoui = @import("nanoui");
 const ui = nanoui.ui;
 const motion = ui.motion;
@@ -813,8 +814,8 @@ pub const Nanolight = struct {
                 .system => "Run",
                 else => "Go",
             }, .{ .size = 12, .weight = .medium, .color = p.sub });
-            ui.kbd(c, "↩");
-        } else if (i < 9) ui.textf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.5), .tabular = true }, "{s}{d}", .{ results.mod, i + 1 });
+            font.kbd(c, "↩");
+        } else if (i < 9) font.keysf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.5), .tabular = true }, "{s}{d}", .{ results.mod, i + 1 });
     }
 
     fn calcCard(s: *Nanolight, c: *ui.Context, p: Palette) void {
@@ -901,16 +902,16 @@ pub const Nanolight = struct {
         }
         if (s.previewing) {
             ui.text(c, "Open in Browser", .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
-            ui.kbd(c, results.mod ++ "↩");
+            font.kbd(c, results.mod ++ "↩");
             ui.div(c).w(1).h(14).bg(p.hair).end();
             ui.text(c, "Back", .{ .size = 12, .color = p.sub.alpha(0.8) });
-            ui.kbd(c, "esc");
+            font.kbd(c, "esc");
             return;
         }
         if (s.res.n == 0) {
             if (s.nav.active) {
                 ui.text(c, "Parent Folder", .{ .size = 12, .color = p.sub });
-                ui.kbd(c, results.mod ++ "↑");
+                font.kbd(c, results.mod ++ "↑");
             }
             return;
         }
@@ -923,15 +924,15 @@ pub const Nanolight = struct {
         }
         const action = if (!s.picking) (if (cur.kind == .app) s.activeIndex().apps.items[cur.app].kind.action() else cur.kind.action()) else if (s.pickable(cur)) (if (s.picking_alias) "Choose Item" else "Choose App") else "Not an App";
         ui.text(c, action, .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
-        ui.kbd(c, "↩");
+        font.kbd(c, "↩");
         ui.div(c).w(1).h(14).bg(p.hair).end();
         if (s.answer() != null) {
             ui.text(c, "Use Answer", .{ .size = 12, .color = p.sub.alpha(0.8) });
-            ui.kbd(c, "⇥");
+            font.kbd(c, "⇥");
             ui.div(c).w(1).h(14).bg(p.hair).end();
         }
         ui.text(c, if (s.nav.active) "Parent" else "Close", .{ .size = 12, .color = p.sub.alpha(0.8) });
-        ui.kbd(c, if (s.nav.active) results.mod ++ "↑" else "esc");
+        font.kbd(c, if (s.nav.active) results.mod ++ "↑" else "esc");
     }
 
     /// Return on the selected row.

@@ -4,6 +4,7 @@
 //! command that needs confirmation does ("Run X?", raycast_view.zig):
 //! Return does it, Escape or the back button goes back to the rows.
 const std = @import("std");
+const font = @import("font.zig");
 const nanoui = @import("nanoui");
 const ui = nanoui.ui;
 const pview = @import("view.zig");
@@ -91,8 +92,8 @@ pub fn panel(c: *ui.Context, s: *pview.Nanolight, p: Palette, id: system.Id) voi
     ui.text(c, "System", .{ .size = 12, .color = p.sub.alpha(0.8) });
     ui.spacer(c);
     ui.text(c, cmd.name, .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
-    ui.kbd(c, "↩");
+    font.kbd(c, "↩");
     ui.div(c).w(1).h(14).bg(p.hair).end();
     ui.text(c, "Cancel", .{ .size = 12, .color = p.sub.alpha(0.8) });
-    ui.kbd(c, "esc");
+    font.kbd(c, "esc");
 }

@@ -35,6 +35,7 @@ const app_keys = @import("app_keys.zig");
 const Bound = @import("settings_host.zig").Bound;
 const rc = @import("command_live.zig");
 const Settings = @import("settings.zig").Settings;
+const font = @import("font.zig");
 
 const suggest_key = "nanolight.suggest";
 /// "1": Return opens searches in the browser (issue #10).
@@ -658,6 +659,13 @@ const asset = switch (builtin.os.tag) {
 const version = @import("build_options").version;
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 
+/// The window's view: the panel, in Nanosans and light or dark as the
+/// system is now (nanoui's own pick of the system's theme has no font).
+fn windowView(s: *Nanolight, c: *nanoui.ui.Context) void {
+    c.theme_chosen = font.system();
+    s.view(c);
+}
+
 pub fn main(init: std.process.Init) !void {
     // `nanolight --toggle`: the running copy's panel (Wayland's shortcut);
     // `--version`: what the updater asks a downloaded copy.
@@ -721,9 +729,10 @@ pub fn main(init: std.process.Init) !void {
         .resizable = false,
         .visible = false,
         .on_key = .{ .ctx = &live, .func = Live.keyChanged },
-        .content = .{ .view = .init(&s, Nanolight.view) },
+        .content = .{ .view = .init(&s, windowView) },
     };
     panel.adjust(&options, app.flags.hidden, s.height());
+    font.register();
     live.window = try app.newWindow(options);
     if (app.flags.hidden) return app.run();
     // The newest launch is the one that stays; it hears `--toggle` (single.zig).
