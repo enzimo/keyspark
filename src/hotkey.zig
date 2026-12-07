@@ -34,6 +34,30 @@ pub fn unregister() void {
     if (@hasDecl(impl, "unregister")) impl.unregister();
 }
 
+pub const AppPressed = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque, i: usize) void };
+
+/// Whether keys can open apps here (the Mac's, where any key can be
+/// recorded; app_keys.zig).
+pub const has_app_keys = @hasDecl(impl, "registerApps");
+
+/// The apps' keys (app_keys.zig), in place of any before: `on` hears
+/// which, by its place in `choices`. How many the system refused.
+pub fn registerApps(choices: []const Choice, on: AppPressed) !usize {
+    if (comptime !has_app_keys) return 0;
+    return impl.registerApps(choices, .{ .ctx = on.ctx, .func = on.func });
+}
+
+/// Whether app `i`'s key was given by the last `registerApps`.
+pub fn appRegistered(i: usize) bool {
+    if (comptime !has_app_keys) return false;
+    return impl.appRegistered(i);
+}
+
+/// Gives the apps' keys back (while a key is recorded).
+pub fn unregisterApps() void {
+    if (comptime has_app_keys) impl.unregisterApps();
+}
+
 /// Whether another program holds `choice` (Windows, X11; on the Mac the
 /// system's shortcut table says, shortcut.zig).
 pub fn taken(choice: Choice) bool {

@@ -3,13 +3,14 @@
 //! the script started with them, what it prints read as it comes (nothing
 //! polls) and shown by its mode: `silent` hides the panel and says the last
 //! line in the footer, `compact` and `inline` show the last line,
-//! `fullOutput` everything, live. The panel's screen is raycast_view.zig's.
+//! `fullOutput` everything, live. The panel's screen is command_view.zig's.
 const std = @import("std");
 const builtin = @import("builtin");
 const nanoui = @import("nanoui");
 const sc = @import("script_commands.zig");
-const model = @import("raycast_model.zig");
-const Ext = @import("raycast_view.zig").Ext;
+const model = @import("command_model.zig");
+const Ext = @import("command_view.zig").Ext;
+const reap = @import("reap.zig");
 const windows = builtin.os.tag == .windows;
 
 pub const Hooks = struct {
@@ -43,6 +44,8 @@ pub const Runner = struct {
     args: [3]std.ArrayList(u8) = .{ .empty, .empty, .empty },
     child: ?std.process.Child = null,
     watch: ?nanoui.fdwatch.Watch = null,
+    /// The script after its output ended, until it has exited.
+    waiting: ?*reap.Exit = null,
     out: std.ArrayList(u8) = .empty,
     /// The command's screen is up (not a silent run).
     shown: bool = false,
@@ -71,7 +74,7 @@ pub const Runner = struct {
         r.bytes = std.Io.Dir.cwd().readFileAlloc(io(), r.file, a, .limited(1 << 20)) catch "";
         r.meta = sc.parse(a, r.bytes) orelse .{ .title = r.title };
         for (&r.args) |*x| x.clearRetainingCapacity();
-        r.ext.start(r.title, icon, .{ .ctx = r, .func = said });
+        r.ext.start(r.title, icon, .{ .ctx = r, .func = Runner.said });
         r.shown = true;
         if (r.meta.argCount() > 0 or r.meta.confirm) return r.ask();
         r.run();
@@ -123,7 +126,9 @@ pub const Runner = struct {
             const v = r.args[i].items;
             if (v.len == 0 and !arg.optional) return r.fail("Fill in every argument that isn't optional.");
             var enc: [2048]u8 = undefined;
-            argv.append(a, a.dupe(u8, if (arg.percentEncoded) sc.encode(&enc, v) else v) catch return) catch return;
+            const value = if (arg.percentEncoded) sc.encode(&enc, v) else v;
+            if (sc.argProblem(r.file, value)) |problem| return r.fail(problem);
+            argv.append(a, a.dupe(u8, value) catch return) catch return;
         }
         const dir = r.workDir(a);
         const child = std.process.spawn(r.io, .{ .argv = argv.items, .cwd = .{ .path = dir }, .stdin = .ignore, .stdout = .pipe, .stderr = if (windows) .ignore else .inherit, .create_no_window = windows }) catch
@@ -211,14 +216,14 @@ pub const Runner = struct {
         }
     }
 
-    /// Ends a script still running.
+    /// Ends a script still running (nothing waits on it here).
     pub fn stop(r: *Runner) void {
         if (r.watch) |w| w.cancel();
         r.watch = null;
-        if (r.child) |*c| {
-            c.kill(r.io);
-        }
+        if (r.child) |c| reap.stop(r.io, c);
         r.child = null;
+        if (r.waiting) |x| x.stop();
+        r.waiting = null;
     }
 
     fn readable(ctx: ?*anyopaque) callconv(.c) void {
@@ -226,7 +231,12 @@ pub const Runner = struct {
         const c = r.child orelse return;
         var buf: [16 * 1024]u8 = undefined;
         const n = std.c.read(c.stdout.?.handle, &buf, buf.len);
-        if (n <= 0) return ended(ctx);
+        if (n < 0) switch (std.c.errno(n)) {
+            // Not the end: there is more to come.
+            .INTR, .AGAIN => return,
+            else => return ended(ctx),
+        };
+        if (n == 0) return ended(ctx);
         r.feed(buf[0..@intCast(n)]);
     }
 
@@ -241,13 +251,24 @@ pub const Runner = struct {
         if (r.meta.mode == .full_output) r.showOutput(false);
     }
 
+    /// Its output ended: how it exits is waited for, not here.
     fn ended(ctx: ?*anyopaque) callconv(.c) void {
         const r: *Runner = @ptrCast(@alignCast(ctx));
         if (r.watch) |w| w.cancel();
         r.watch = null;
-        var c = r.child orelse return;
+        const c = r.child orelse return;
         r.child = null;
-        const term = c.wait(r.io) catch null;
+        r.waiting = reap.wait(r.io, c, .{ .ctx = r, .func = exited });
+    }
+
+    fn exited(ctx: *anyopaque, term: ?reap.Term) void {
+        const r: *Runner = @ptrCast(@alignCast(ctx));
+        r.waiting = null;
+        r.finished(term);
+    }
+
+    /// It exited: its output as its mode shows it, and how, if not cleanly.
+    fn finished(r: *Runner, term: ?reap.Term) void {
         const ok = if (term) |t| t.success() else false;
         const text = std.mem.trimEnd(u8, r.out.items, " \r\n");
         const last = if (std.mem.lastIndexOfScalar(u8, text, '\n')) |nl| text[nl + 1 ..] else text;
@@ -262,11 +283,107 @@ pub const Runner = struct {
         r.showOutput(true);
         if (!ok) {
             var buf: [64]u8 = undefined;
-            const why = if (term) |t| switch (t) {
-                .exited => |code| std.fmt.bufPrint(&buf, "Exited with code {d}", .{code}) catch "Failed",
-                else => "Stopped",
-            } else "Failed";
-            r.ext.note(why, true);
+            r.ext.note(how(&buf, term), true);
         }
     }
 };
+
+/// How a script that didn't succeed ended, for the footer.
+fn how(buf: []u8, term: ?reap.Term) []const u8 {
+    const t = term orelse return "Failed";
+    return switch (t) {
+        .exited => |code| std.fmt.bufPrint(buf, "Exited with code {d}", .{code}) catch "Failed",
+        else => "Stopped",
+    };
+}
+
+const Heard = struct {
+    buf: [160]u8 = undefined,
+    len: usize = 0,
+
+    fn footer(ctx: *anyopaque, text: []const u8) void {
+        const h: *Heard = @ptrCast(@alignCast(ctx));
+        h.len = @min(text.len, h.buf.len);
+        @memcpy(h.buf[0..h.len], text[0..h.len]);
+    }
+};
+
+fn nop(_: *anyopaque) void {}
+fn nopText(_: *anyopaque, _: []const u8) void {}
+
+fn testRunner(ext: *Ext, heard: *Heard, mode: sc.Mode) Runner {
+    var r: Runner = .{ .gpa = ext.gpa, .io = std.testing.io, .ext = ext, .hooks = .{ .ctx = heard, .hide = nop, .redraw = nop, .copy = nopText, .footer = Heard.footer } };
+    r.arena = .init(ext.gpa);
+    r.title = "Greet";
+    r.file = "/s/greet.sh";
+    r.meta = .{ .title = "Greet", .mode = mode };
+    r.shown = true;
+    return r;
+}
+
+fn noted(ext: *const Ext) []const u8 {
+    return ext.note_buf[0..ext.note_len];
+}
+
+test "a script's output: compact's last line, fullOutput's every line, and how it ended" {
+    const gpa = std.testing.allocator;
+    var ext: Ext = .{ .gpa = gpa };
+    defer ext.deinit();
+    var heard: Heard = .{};
+    var r = testRunner(&ext, &heard, .compact);
+    defer r.deinit();
+    ext.start("Greet", null, .{ .ctx = &r, .func = Runner.said });
+
+    // Compact: the last line printed, as the heading, once it's done.
+    r.feed("Starting\n");
+    r.feed("Hello, Rach\n\n");
+    r.finished(.{ .exited = 0 });
+    try std.testing.expectEqualStrings("# Hello, Rach", ext.view.?.markdown.?);
+    try std.testing.expect(!ext.view.?.loading);
+    try std.testing.expectEqualStrings("Run Again", ext.view.?.actions[1].title);
+    try std.testing.expectEqual(@as(usize, 0), ext.note_len);
+    r.out.clearRetainingCapacity();
+    r.finished(.{ .exited = 0 });
+    try std.testing.expectEqualStrings("# Done", ext.view.?.markdown.?);
+
+    // fullOutput: every line, live, then how it failed.
+    r.out.clearRetainingCapacity();
+    r.meta.mode = .full_output;
+    r.feed("one\ntwo\n");
+    try std.testing.expect(ext.view.?.loading);
+    try std.testing.expectEqualStrings("one\ntwo", ext.view.?.output.?);
+    r.finished(.{ .exited = 3 });
+    try std.testing.expectEqualStrings("one\ntwo", ext.view.?.output.?);
+    try std.testing.expectEqualStrings("Exited with code 3", noted(&ext));
+    r.out.clearRetainingCapacity();
+    r.finished(null);
+    try std.testing.expectEqualStrings("(no output)", ext.view.?.output.?);
+    try std.testing.expectEqualStrings("Failed", noted(&ext));
+
+    // Silent: the last line in the search's footer.
+    r.shown = false;
+    r.out.clearRetainingCapacity();
+    r.feed("Copied UUID\n");
+    r.finished(.{ .exited = 0 });
+    try std.testing.expectEqualStrings("Copied UUID", heard.buf[0..heard.len]);
+}
+
+test "a script's arguments are checked before it runs" {
+    const gpa = std.testing.allocator;
+    var ext: Ext = .{ .gpa = gpa };
+    defer ext.deinit();
+    var heard: Heard = .{};
+    var r = testRunner(&ext, &heard, .compact);
+    defer r.deinit();
+    ext.start("Greet", null, .{ .ctx = &r, .func = Runner.said });
+    r.meta.args[0] = .{ .placeholder = "Name" };
+    r.run();
+    try std.testing.expect(r.child == null);
+    try std.testing.expectEqualStrings("Fill in every argument that isn't optional.", noted(&ext));
+    // A batch file's argument with a line break is refused, not run.
+    r.file = "C:\\s\\greet.bat";
+    try r.args[0].appendSlice(gpa, "a\ncalc");
+    r.run();
+    try std.testing.expect(r.child == null);
+    try std.testing.expectEqualStrings("A .bat or .cmd script's arguments can't have line breaks.", noted(&ext));
+}

@@ -15,13 +15,32 @@ pub const App = struct {
     path: []const u8,
     /// The folder it is in, as the row shows it: "Applications", "Utilities".
     folder: []const u8,
+    kind: Kind = .app,
+};
+
+pub const Kind = enum {
+    command,
+    app,
+    folder,
+    file,
+    setting,
+
+    pub fn action(k: Kind) []const u8 {
+        return switch (k) {
+            .command => "Run Command",
+            .app => "Open Application",
+            .folder => "Open Folder",
+            .file => "Open File",
+            .setting => "Open System Setting",
+        };
+    }
 };
 
 /// Where apps are, in the order a name is first taken from.
-pub const roots = [_][]const u8{
-    "/Applications",
-    "/System/Applications",
-    "/System/Library/CoreServices/Applications",
+pub const roots = @import("folders.zig").default_roots ++ [_][]const u8{
+    // /Applications/Safari.app is a symlink on modern macOS. Discover
+    // its real bundle here while keeping all folder walks link-free.
+    "/System/Cryptexes/App/System/Applications",
 };
 
 /// Shown with an empty query before anything was opened.
@@ -34,7 +53,10 @@ pub const default_starters: []const []const u8 = switch (builtin.os.tag) {
 /// Finds this machine's apps.
 pub fn scanSystem(ix: *Index, io: std.Io, env: *const std.process.Environ.Map) void {
     switch (builtin.os.tag) {
-        .macos => return ix.scan(io, env.get("HOME")),
+        .macos => {
+            ix.scan(io, env.get("HOME"));
+            @import("system_settings.zig").scan(ix, io, env.get("HOME"));
+        },
         .windows => @import("apps_win.zig").scan(ix, io, env),
         else => @import("apps_linux.zig").scan(ix, io),
     }
@@ -43,6 +65,7 @@ pub fn scanSystem(ix: *Index, io: std.Io, env: *const std.process.Environ.Map) v
 
 /// Opens an app found by `scanSystem` (or a file, a folder).
 pub fn launch(io: std.Io, path: []const u8) bool {
+    if (mac and std.mem.startsWith(u8, path, "x-apple.systempreferences:")) return nanoui.shell.openUrl(path);
     if (builtin.os.tag == .linux and std.mem.endsWith(u8, path, ".desktop")) return @import("apps_linux.zig").launch(io, path);
     if (mac and std.mem.endsWith(u8, path, ".app")) {
         openApp(path);
@@ -62,6 +85,7 @@ pub const Index = struct {
     /// Times each was opened.
     launches: std.ArrayList(u16) = .empty,
     icons: std.AutoHashMapUnmanaged(u32, ?Icon) = .empty,
+    paths: std.StringHashMapUnmanaged(void) = .empty,
     /// Listed with an empty query before anything was opened.
     starters: []const []const u8 = default_starters,
 
@@ -73,6 +97,7 @@ pub const Index = struct {
         var it = ix.icons.valueIterator();
         while (it.next()) |v| if (v.*) |i| ix.gpa.free(i.png);
         ix.icons.deinit(ix.gpa);
+        ix.paths.deinit(ix.gpa);
         ix.apps.deinit(ix.gpa);
         ix.names.deinit(ix.gpa);
         ix.launches.deinit(ix.gpa);
@@ -87,12 +112,34 @@ pub const Index = struct {
 
     /// Adds an app, its row saying `folder` ("Applications", "Start").
     pub fn addIn(ix: *Index, name: []const u8, path: []const u8, folder: []const u8) !void {
-        for (ix.names.items) |n| if (std.ascii.eqlIgnoreCase(n, name)) return;
+        return ix.addEntry(name, path, folder, .app);
+    }
+
+    /// Files and folders share names freely. Apps still prefer the first
+    /// copy found in the standard application folders.
+    pub fn addEntry(ix: *Index, name: []const u8, path: []const u8, folder: []const u8, kind: Kind) !void {
+        if (ix.paths.contains(path)) return;
+        if (kind == .app) for (ix.apps.items) |have| {
+            if (have.kind == .app and std.ascii.eqlIgnoreCase(have.name, name)) return;
+        };
+        return ix.addExact(name, path, folder, kind);
+    }
+
+    /// An explicitly assigned target can be a second copy of an app.
+    /// Preserve that choice even when its name matches a catalog app.
+    pub fn addExact(ix: *Index, name: []const u8, path: []const u8, folder: []const u8, kind: Kind) !void {
+        if (ix.paths.contains(path)) return;
         const a = ix.arena.allocator();
         const p = try a.dupe(u8, path);
-        try ix.apps.append(ix.gpa, .{ .name = try a.dupe(u8, name), .path = p, .folder = try a.dupe(u8, folder) });
-        try ix.names.append(ix.gpa, ix.apps.items[ix.apps.items.len - 1].name);
-        try ix.launches.append(ix.gpa, 0);
+        const n = try a.dupe(u8, name);
+        const f = try a.dupe(u8, folder);
+        try ix.apps.ensureUnusedCapacity(ix.gpa, 1);
+        try ix.names.ensureUnusedCapacity(ix.gpa, 1);
+        try ix.launches.ensureUnusedCapacity(ix.gpa, 1);
+        try ix.paths.put(ix.gpa, p, {});
+        ix.apps.appendAssumeCapacity(.{ .name = n, .path = p, .folder = f, .kind = kind });
+        ix.names.appendAssumeCapacity(n);
+        ix.launches.appendAssumeCapacity(0);
     }
 
     /// Finds the apps on this machine; `home` adds ~/Applications.
@@ -107,14 +154,14 @@ pub const Index = struct {
     }
 
     fn scanDir(ix: *Index, io: std.Io, dir_path: []const u8, depth: u8) void {
-        var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return;
+        var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true, .follow_symlinks = false }) catch return;
         defer dir.close(io);
         var it = dir.iterate();
         var buf: [1024]u8 = undefined;
         while (it.next(io) catch null) |e| {
             if (e.name.len == 0 or e.name[0] == '.') continue;
             const full = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir_path, e.name }) catch continue;
-            if (std.mem.endsWith(u8, e.name, ".app")) {
+            if (e.kind == .directory and std.mem.endsWith(u8, e.name, ".app")) {
                 ix.add(e.name[0 .. e.name.len - 4], full) catch return;
             } else if (depth > 0 and e.kind == .directory) {
                 // The callee formats into its own buffer: copy the path first.
@@ -126,28 +173,51 @@ pub const Index = struct {
     }
 
     /// Alphabetical, case-insensitive; names and counts kept in step.
+    /// (Icons are cached by place: dropped, they are made again.)
     pub fn sort(ix: *Index) void {
         const Ctx = struct {
-            pub fn lessThan(_: @This(), a: App, b: App) bool {
-                return std.ascii.lessThanIgnoreCase(a.name, b.name);
+            apps: []App,
+            launches: []u16,
+            pub fn lessThan(c: @This(), a: usize, b: usize) bool {
+                if (std.ascii.eqlIgnoreCase(c.apps[a].name, c.apps[b].name))
+                    return std.mem.lessThan(u8, c.apps[a].path, c.apps[b].path);
+                return std.ascii.lessThanIgnoreCase(c.apps[a].name, c.apps[b].name);
+            }
+            pub fn swap(c: @This(), a: usize, b: usize) void {
+                std.mem.swap(App, &c.apps[a], &c.apps[b]);
+                std.mem.swap(u16, &c.launches[a], &c.launches[b]);
             }
         };
-        std.sort.pdq(App, ix.apps.items, Ctx{}, Ctx.lessThan);
+        std.sort.pdqContext(0, ix.apps.items.len, Ctx{ .apps = ix.apps.items, .launches = ix.launches.items });
         for (ix.apps.items, 0..) |a, i| ix.names.items[i] = a.name;
+        var it = ix.icons.valueIterator();
+        while (it.next()) |v| if (v.*) |i| ix.gpa.free(i.png);
+        ix.icons.clearRetainingCapacity();
     }
 
     /// Whether `other` lists the same apps and commands, at the same
-    /// paths: a rescan that found nothing new (raycast_live.zig `refresh`).
+    /// paths: a rescan that found nothing new (command_live.zig `refresh`).
     pub fn same(ix: *const Index, other: *const Index) bool {
         if (ix.apps.items.len != other.apps.items.len) return false;
         for (ix.apps.items, other.apps.items) |a, b| {
-            if (!std.mem.eql(u8, a.path, b.path) or !std.mem.eql(u8, a.name, b.name)) return false;
+            if (!std.mem.eql(u8, a.path, b.path) or !std.mem.eql(u8, a.name, b.name) or a.kind != b.kind or !std.mem.eql(u8, a.folder, b.folder)) return false;
         }
         return true;
     }
 
     pub fn find(ix: *const Index, name: []const u8) ?u32 {
+        if (ix.findApp(name)) |i| return i;
         for (ix.names.items, 0..) |n, i| if (std.ascii.eqlIgnoreCase(n, name)) return @intCast(i);
+        return null;
+    }
+
+    pub fn findApp(ix: *const Index, name: []const u8) ?u32 {
+        for (ix.apps.items, 0..) |a, i| if (a.kind == .app and std.ascii.eqlIgnoreCase(a.name, name)) return @intCast(i);
+        return null;
+    }
+
+    pub fn findPath(ix: *const Index, path: []const u8) ?u32 {
+        for (ix.apps.items, 0..) |a, i| if (std.mem.eql(u8, a.path, path)) return @intCast(i);
         return null;
     }
 
@@ -182,27 +252,95 @@ pub const Index = struct {
 
     /// Counts an opening, and keeps the counts in `store`.
     pub fn opened(ix: *Index, i: u32, store: ?nanoui.kv.Store) void {
-        ix.launches.items[i] +|= 1;
+        if (ix.apps.items[i].kind == .app) {
+            // App usage is shared by name across computers. An explicit
+            // alias may select a second installed copy; both copies keep
+            // that shared count while the alias retains its exact path.
+            const name = ix.apps.items[i].name;
+            var count = ix.launches.items[i];
+            for (ix.apps.items, ix.launches.items) |a, n| if (a.kind == .app and std.ascii.eqlIgnoreCase(a.name, name)) {
+                count = @max(count, n);
+            };
+            count +|= 1;
+            for (ix.apps.items, ix.launches.items) |a, *n| if (a.kind == .app and std.ascii.eqlIgnoreCase(a.name, name)) {
+                n.* = count;
+            };
+        } else ix.launches.items[i] +|= 1;
         if (store) |kv| ix.save(kv);
     }
 
     /// Keeps every count in `kv` (as `opened` does, and a sync after it).
+    /// Counts kept for apps this index doesn't list (one being updated, on
+    /// a disk not mounted, an extension whose Node wasn't found) stay: an
+    /// app missing for a moment doesn't lose its count.
     pub fn save(ix: *Index, kv: nanoui.kv.Store) void {
         var aw: std.Io.Writer.Allocating = .init(ix.gpa);
         defer aw.deinit();
-        for (ix.apps.items, ix.launches.items) |a, l| if (l > 0) aw.writer.print("{s}\t{d}\n", .{ a.name, l }) catch return;
+        for (ix.apps.items, ix.launches.items, 0..) |a, l, i| if (a.kind == .app and l > 0 and ix.findApp(a.name).? == i) aw.writer.print("{s}\t{d}\n", .{ a.name, l }) catch return;
+        if (kv.get(ix.gpa, store_key) catch null) |old| {
+            defer ix.gpa.free(old);
+            var lines = std.mem.splitScalar(u8, old, '\n');
+            while (lines.next()) |line| {
+                const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
+                if (tab == 0 or ix.findApp(line[0..tab]) != null) continue;
+                aw.writer.print("{s}\n", .{line}) catch return;
+            }
+        }
         kv.set(store_key, aw.written()) catch {};
+        ix.saveLocal(kv);
+    }
+
+    /// File paths and setting targets never enter the shared app counts.
+    fn saveLocal(ix: *Index, kv: nanoui.kv.Store) void {
+        var arena: std.heap.ArenaAllocator = .init(ix.gpa);
+        defer arena.deinit();
+        const gpa = arena.allocator();
+        var counts: std.StringHashMapUnmanaged(u16) = .empty;
+        if (kv.get(gpa, local_store_key) catch null) |body| {
+            if (std.json.parseFromSliceLeaky(std.json.Value, gpa, body, .{}) catch null) |v| {
+                if (v == .object) {
+                    var it = v.object.iterator();
+                    while (it.next()) |e| {
+                        if (e.value_ptr.* == .integer and e.value_ptr.integer > 0 and e.value_ptr.integer <= std.math.maxInt(u16))
+                            counts.put(gpa, e.key_ptr.*, @intCast(e.value_ptr.integer)) catch return;
+                    }
+                }
+            }
+        }
+        for (ix.apps.items, ix.launches.items) |a, n| if (a.kind != .app and n > 0) counts.put(gpa, a.path, n) catch return;
+        // JSON map serialization uses an object, not the hash map's internals.
+        var object: std.json.ObjectMap = .empty;
+        var it = counts.iterator();
+        while (it.next()) |e| object.put(gpa, e.key_ptr.*, .{ .integer = e.value_ptr.* }) catch return;
+        const body = std.json.Stringify.valueAlloc(gpa, std.json.Value{ .object = object }, .{}) catch return;
+        kv.set(local_store_key, body) catch {};
     }
 
     /// The counts `opened` kept.
     pub fn load(ix: *Index, store: nanoui.kv.Store) void {
+        ix.loadLocal(store);
         const v = (store.get(ix.gpa, store_key) catch null) orelse return;
         defer ix.gpa.free(v);
         var lines = std.mem.splitScalar(u8, v, '\n');
         while (lines.next()) |line| {
             const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
-            const i = ix.find(line[0..tab]) orelse continue;
-            ix.launches.items[i] = std.fmt.parseInt(u16, line[tab + 1 ..], 10) catch 0;
+            const count = std.fmt.parseInt(u16, line[tab + 1 ..], 10) catch continue;
+            for (ix.apps.items, ix.launches.items) |a, *n| if (a.kind == .app and std.ascii.eqlIgnoreCase(a.name, line[0..tab])) {
+                n.* = @max(n.*, count);
+            };
+        }
+    }
+
+    fn loadLocal(ix: *Index, kv: nanoui.kv.Store) void {
+        const body = (kv.get(ix.gpa, local_store_key) catch null) orelse return;
+        defer ix.gpa.free(body);
+        const parsed = std.json.parseFromSlice(std.json.Value, ix.gpa, body, .{}) catch return;
+        defer parsed.deinit();
+        if (parsed.value != .object) return;
+        for (ix.apps.items, ix.launches.items) |a, *n| {
+            if (a.kind == .app) continue;
+            const v = parsed.value.object.get(a.path) orelse continue;
+            if (v == .integer and v.integer > 0 and v.integer <= std.math.maxInt(u16)) n.* = @intCast(v.integer);
         }
     }
 
@@ -210,8 +348,8 @@ pub const Index = struct {
     pub fn icon(ix: *Index, i: u32) ?[]const u8 {
         if (ix.icons.get(i)) |cached| return if (cached) |c| c.png else null;
         const path = ix.apps.items[i].path;
-        const png = if (std.mem.startsWith(u8, path, "raycast")) @import("raycast.zig").icon(ix.gpa, path) else switch (builtin.os.tag) {
-            .macos => iconPng(ix.gpa, path),
+        const png = if (std.mem.startsWith(u8, path, "native:")) null else switch (builtin.os.tag) {
+            .macos => iconPng(ix.gpa, if (ix.apps.items[i].kind == .setting) "/System/Applications/System Settings.app" else path),
             .windows => @import("apps_win.zig").icon(ix.gpa, path),
             else => @import("apps_linux.zig").icon(ix.gpa, std.Io.Threaded.global_single_threaded.io(), path),
         };
@@ -221,6 +359,7 @@ pub const Index = struct {
 };
 
 const store_key = "nanolight.launches";
+const local_store_key = "nanolight.local-launches";
 
 /// Opens the Mac app at `path` without waiting for it: LaunchServices
 /// answers when the app has started, which can take seconds (an app
@@ -303,4 +442,53 @@ test "a second look tells an app installed since from no change (#15)" {
     later.scan(t.io, home);
     try t.expect(!ix.same(&later));
     try t.expect(later.find("DOSBox-X") != null);
+}
+
+test "system app discovery finds Safari without entering its Applications symlink" {
+    if (!mac) return error.SkipZigTest;
+    _ = std.Io.Dir.cwd().statFile(std.testing.io, "/System/Cryptexes/App/System/Applications/Safari.app", .{}) catch return error.SkipZigTest;
+    var ix: Index = .init(std.testing.allocator);
+    defer ix.deinit();
+    ix.scan(std.testing.io, null);
+    const i = ix.findApp("Safari") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("/System/Cryptexes/App/System/Applications/Safari.app", ix.apps.items[i].path);
+}
+
+test "an app missing for a moment keeps its count, and sorting keeps counts with apps" {
+    const t = std.testing;
+    var mem: nanoui.kv.Memory = .{ .gpa = t.allocator };
+    defer mem.deinit();
+    {
+        var ix: Index = .init(t.allocator);
+        defer ix.deinit();
+        try ix.add("Xcode", "/Applications/Xcode.app");
+        try ix.add("Safari", "/Applications/Safari.app");
+        ix.sort();
+        ix.opened(ix.find("Xcode").?, mem.store());
+        ix.opened(ix.find("Xcode").?, mem.store());
+        ix.opened(ix.find("Safari").?, mem.store());
+    }
+    // Xcode mid-update: not found. Opening Safari keeps Xcode's count.
+    {
+        var ix: Index = .init(t.allocator);
+        defer ix.deinit();
+        try ix.add("Safari", "/Applications/Safari.app");
+        ix.sort();
+        ix.load(mem.store());
+        ix.opened(ix.find("Safari").?, mem.store());
+    }
+    var ix: Index = .init(t.allocator);
+    defer ix.deinit();
+    try ix.add("Xcode", "/Applications/Xcode.app");
+    try ix.add("Safari", "/Applications/Safari.app");
+    ix.sort();
+    ix.load(mem.store());
+    try t.expectEqual(@as(u16, 2), ix.launches.items[ix.find("Xcode").?]);
+    try t.expectEqual(@as(u16, 2), ix.launches.items[ix.find("Safari").?]);
+    // Sorted again after counts were read: each count stays with its app.
+    try ix.add("Automator", "/Applications/Automator.app");
+    ix.sort();
+    try t.expectEqualStrings("Automator", ix.names.items[0]);
+    try t.expectEqual(@as(u16, 0), ix.launches.items[0]);
+    try t.expectEqual(@as(u16, 2), ix.launches.items[ix.find("Xcode").?]);
 }

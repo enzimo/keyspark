@@ -25,8 +25,8 @@ const cam = @import("promo_camera.zig");
 const scene_mod = @import("promo_scene.zig");
 const Scene = scene_mod.Scene;
 const Label = scene_mod.Label;
-const model = @import("raycast_model.zig");
-const Ext = @import("raycast_view.zig").Ext;
+const model = @import("command_model.zig");
+const Ext = @import("command_view.zig").Ext;
 
 /// What Hacker News's extension (raycast/extensions) rendered through
 /// Nanolight's host on 3 November 2026: its first nine stories, ranked.
@@ -238,7 +238,7 @@ pub fn main(init: std.process.Init) !void {
     var ext: Ext = .{ .gpa = gpa, .back = &s.query };
     defer ext.deinit();
     s.ext = &ext;
-    const host_to: @import("raycast_view.zig").Sender = .{ .ctx = &ext, .func = quiet };
+    const host_to: @import("command_view.zig").Sender = .{ .ctx = &ext, .func = quiet };
     var sc: Scene = .{ .s = &s, .gpa = gpa, .wall = wall, .serp = serp, .screen = screen };
     // The display is a 13-inch MacBook Air's desktop (1470×956 points).
     if (screen) {

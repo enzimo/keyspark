@@ -26,16 +26,6 @@ pub const Kind = enum {
     /// Nanolight's own Settings, listed when the query asks for them.
     settings,
 
-    /// The row's kind as its trailing label shows it.
-    pub fn label(k: Kind) []const u8 {
-        return switch (k) {
-            .calc => "Calculator",
-            .app => "Application",
-            .settings => "Nanolight",
-            .ask_grok, .search_x, .search_web, .suggest => "Web",
-        };
-    }
-
     /// What Return does to it.
     pub fn action(k: Kind) []const u8 {
         return switch (k) {
@@ -82,6 +72,10 @@ pub const Results = struct {
     n: usize = 0,
     /// No query: the apps are suggestions, nothing else is listed.
     suggested: bool = false,
+    /// Mixed indexed results share one header, so extra kinds don't add
+    /// section rows or push results outside the fixed-height panel.
+    mixed: bool = false,
+    scoped: bool = false,
     /// The math's answer, as shown.
     answer_buf: [64]u8 = undefined,
     answer: []const u8 = "",
@@ -97,23 +91,28 @@ pub const Results = struct {
     /// opened, `boost`) and Google's completions of it (`web`), or
     /// `suggestions` when the query is empty.
     pub fn build(r: *Results, query_in: []const u8, names: []const []const u8, boost: []const u16, suggestions: []const u32, web: []const []const u8) void {
+        return r.buildWith(query_in, names, boost, suggestions, web, .{});
+    }
+
+    pub fn buildWith(r: *Results, query_in: []const u8, names: []const []const u8, boost: []const u16, suggestions: []const u32, web: []const []const u8, opts: search.Options) void {
         r.n = 0;
+        r.scoped = false;
         const query = std.mem.trim(u8, query_in, " ");
         r.suggested = query.len == 0;
         if (query.len == 0) {
             for (suggestions[0..@min(suggestions.len, max_apps)]) |i| r.push(.{ .kind = .app, .app = i });
             return;
         }
-        if (calc.eval(query)) |v| {
+        var ranked: [max_apps]search.Ranked = undefined;
+        const n = search.rankWith(query, names, boost, &ranked, opts);
+        if (n == 0 or !ranked[0].preference.known()) if (calc.eval(query)) |v| {
             r.answer = calc.format(&r.answer_buf, v, true);
             r.hex = if (v >= 0 and v < 1e15 and v == @round(v))
                 std.fmt.bufPrint(&r.hex_buf, "0x{X}", .{@as(u64, @intFromFloat(v))}) catch ""
             else
                 "";
             r.push(.{ .kind = .calc });
-        }
-        var ranked: [max_apps]search.Ranked = undefined;
-        const n = search.rank(query, names, boost, &ranked);
+        };
         for (ranked[0..n]) |x| r.push(.{ .kind = .app, .app = x.index, .match = x.match });
         // "settings" / "preferences": Nanolight's own screen, right under
         // the apps: Return still opens System Settings, a key away from this.
@@ -121,11 +120,24 @@ pub const Results = struct {
         if (r.n > 0 and r.rows[0].kind == .calc) return;
         // The search for what was typed, its completions (as many as leave
         // room for the rest), then Grok and X.
-        const room = max_rows - r.n - handoffs;
+        // Nanolight's own row brings a fourth section head: one completion
+        // fewer, so the panel still fits its window (`view.max_height`).
+        const fourth: usize = @intFromBool(isSettings(query));
+        const room = (max_rows - r.n - handoffs) -| fourth;
         r.push(.{ .kind = .search_web });
         for (0..@min(web.len, max_web, room)) |i| r.push(.{ .kind = .suggest, .web = @intCast(i) });
         r.push(.{ .kind = .ask_grok });
         r.push(.{ .kind = .search_x });
+    }
+
+    pub fn buildFolder(r: *Results, query: []const u8, names: []const []const u8, boost: []const u16, opts: search.Options) void {
+        r.n = 0;
+        r.scoped = true;
+        r.suggested = false;
+        r.mixed = true;
+        var ranked: [max_apps]search.Ranked = undefined;
+        const n = search.rankWith(query, names, boost, &ranked, opts);
+        for (ranked[0..n]) |x| r.push(.{ .kind = .app, .app = x.index, .match = x.match });
     }
 
     /// "settings" and "preferences", the words people type for this.
@@ -142,6 +154,8 @@ pub const Results = struct {
     /// The header above row `i`, if a section starts there.
     pub fn section(r: *const Results, i: usize) ?[]const u8 {
         const k = r.rows[i].kind;
+        if (r.scoped) return if (i == 0) "Folder Contents" else null;
+        if (k == .app and r.mixed and !r.suggested) return if (i == 0 or r.rows[i - 1].kind != .app) "Matches" else null;
         const name = k.section(r.suggested);
         if (i > 0 and std.mem.eql(u8, r.rows[i - 1].kind.section(r.suggested), name)) return null;
         return name;

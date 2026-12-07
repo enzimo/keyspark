@@ -58,7 +58,7 @@ pub fn plain(buf: *[max_len]u8, s: []const u8) []const u8 {
             space = false;
             if (n == buf.len) break;
         }
-        buf[n] = std.ascii.toLower(ch);
+        if (ch < 0x80) buf[n] = std.ascii.toLower(ch) else buf[n] = ch;
         n += 1;
     }
     return buf[0..n];
@@ -94,7 +94,7 @@ pub const List = struct {
         return out[0..l.n];
     }
 
-    fn has(l: *const List, s: []const u8) bool {
+    pub fn has(l: *const List, s: []const u8) bool {
         for (0..l.n) |i| if (same(l.get(i), s)) return true;
         return false;
     }

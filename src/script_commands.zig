@@ -127,16 +127,33 @@ fn scanDir(ix: *Index, gpa: std.mem.Allocator, path: []const u8, depth: u8) void
     }
 }
 
+/// A Windows batch file (.bat, .cmd): cmd.exe reads its arguments.
+pub fn isBatch(file: []const u8) bool {
+    const ext = std.fs.path.extension(file);
+    return std.ascii.eqlIgnoreCase(ext, ".bat") or std.ascii.eqlIgnoreCase(ext, ".cmd");
+}
+
+/// Why `value` can't be an argument of `file`, if it can't. A batch file
+/// is started as itself, so that Zig quotes its arguments by cmd.exe's
+/// rules (`a&calc` stays one argument); a line break or NUL can't be
+/// passed to one at all.
+pub fn argProblem(file: []const u8, value: []const u8) ?[]const u8 {
+    if (isBatch(file) and std.mem.indexOfAny(u8, value, "\r\n\x00") != null)
+        return "A .bat or .cmd script's arguments can't have line breaks.";
+    return null;
+}
+
 /// How to run `file`: its shebang's interpreter (`#!/usr/bin/env python3`),
-/// else by its extension on Windows, else `sh`. Written into `out`.
+/// else by its extension on Windows (a batch file as itself, see
+/// `argProblem`), else `sh`. Written into `out`.
 pub fn command(bytes: []const u8, file: []const u8, out: *[8][]const u8) [][]const u8 {
     var n: usize = 0;
     const ext = std.fs.path.extension(file);
     if (windows) {
         const by_ext: ?[]const []const u8 = if (std.ascii.eqlIgnoreCase(ext, ".ps1"))
             &.{ "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File" }
-        else if (std.ascii.eqlIgnoreCase(ext, ".bat") or std.ascii.eqlIgnoreCase(ext, ".cmd"))
-            &.{ "cmd", "/c" }
+        else if (isBatch(file))
+            &.{}
         else if (std.ascii.eqlIgnoreCase(ext, ".py"))
             &.{"python"}
         else if (std.ascii.eqlIgnoreCase(ext, ".js"))
@@ -227,4 +244,20 @@ test "a script command's header" {
     try std.testing.expectEqualStrings(if (windows) "sh" else "/bin/sh", command("echo", "x", &out)[0]);
     var buf: [64]u8 = undefined;
     try std.testing.expectEqualStrings("a%20b%26c", encode(&buf, "a b&c"));
+}
+
+test "a batch file runs as itself, and refuses what cmd.exe can't be given" {
+    var out: [8][]const u8 = undefined;
+    const argv = command("@echo off\r\n", "C:\\s\\greet.cmd", &out);
+    if (windows) {
+        // Not through "cmd /c": spawning it quotes for cmd.exe.
+        try std.testing.expectEqual(@as(usize, 1), argv.len);
+        try std.testing.expectEqualStrings("C:\\s\\greet.cmd", argv[0]);
+    }
+    try std.testing.expect(isBatch("x.BAT") and isBatch("x.cmd") and !isBatch("x.sh"));
+    try std.testing.expect(argProblem("x.bat", "a&calc") == null);
+    try std.testing.expect(argProblem("x.bat", "100%") == null);
+    try std.testing.expect(argProblem("x.bat", "a\ncalc") != null);
+    try std.testing.expect(argProblem("x.cmd", "a\r") != null);
+    try std.testing.expect(argProblem("x.sh", "a\nb") == null);
 }

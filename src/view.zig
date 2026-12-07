@@ -12,6 +12,10 @@ const suggest = @import("suggest.zig");
 const settings_view = @import("settings_view.zig");
 const SettingsHost = @import("settings_host.zig").SettingsHost;
 const Row = results.Row;
+const apps = @import("apps.zig");
+const search_mod = @import("search.zig");
+const navigation = @import("navigation.zig");
+const abbreviations = @import("abbreviations.zig");
 
 /// What the panel asks of whatever shows it (the window, or the film).
 pub const Host = struct {
@@ -30,6 +34,9 @@ pub const Host = struct {
     /// Settings (the shortcut, login, sync, updates). Without it the
     /// screen still draws, and changes nothing the app keeps.
     settings: ?*const SettingsHost = null,
+    /// Requests just this folder's immediate contents; null cancels it.
+    browse: ?*const fn (ctx: *anyopaque, path: ?[]const u8) void = null,
+    home: ?[]const u8 = null,
 };
 
 pub const width: f32 = 680;
@@ -109,12 +116,32 @@ pub const Nanolight = struct {
     preview_url: []const u8 = "",
     /// Settings, drawn in the panel in place of the rows.
     settings_ui: settings_view.Settings = .{},
-    ext: ?*@import("raycast_view.zig").Ext = null,
+    ext: ?*@import("command_view.zig").Ext = null,
+    /// Choosing an app for a shortcut of its own (Settings' App
+    /// Shortcuts): Return takes the app to Settings rather than opening it.
+    picking: bool = false,
+    picking_alias: bool = false,
+    book: ?*abbreviations.Book = null,
+    nav: navigation.State = .{},
+    accepted: navigation.Accepted = .{},
+    tab_latched: bool = false,
+    navigation_handled: bool = false,
 
-    /// Called as it is shown: the query selected, the keys its own.
+    /// A recalled panel always opens at the main launcher.
     pub fn reveal(s: *Nanolight) void {
+        if (s.ext) |e| e.stop();
         s.back();
+        s.leaveFolder();
         s.settings_ui.hide();
+        s.query.clear();
+        s.web = .{};
+        s.accepted = .{};
+        s.sel = 0;
+        s.res = .{};
+        s.tab_latched = false;
+        s.navigation_handled = false;
+        s.picking = false;
+        s.picking_alias = false;
         s.shown +%= 1;
         // Suggestions follow what was opened since.
         s.built = 1;
@@ -129,7 +156,7 @@ pub const Nanolight = struct {
         if (s.ext) |e| if (e.open) return e.height();
         if (s.previewing) return max_height;
         var h: f32 = header_h + footer_h + 1;
-        if (s.res.n == 0) return h;
+        if (s.res.n == 0) return h + if (s.nav.active) @as(f32, row_h) else 0;
         h += 1 + list_pad * 2;
         for (s.res.slice(), 0..) |r, i| {
             h += if (r.kind == .calc) calc_h else row_h;
@@ -172,7 +199,7 @@ pub const Nanolight = struct {
             return;
         };
         if (s.settings_ui.open) return s.settings_ui.inPanel(c, s, p);
-        // A Raycast extension's command, while it runs (raycast_view.zig).
+        // A native integration or user script command, while it runs.
         if (s.ext) |e| if (e.open) return e.panel(c, s, p);
 
         s.keys(c);
@@ -194,6 +221,10 @@ pub const Nanolight = struct {
             } else if (s.res.n > 0) {
                 ui.div(c).wFull().h(1).bg(p.hair).end();
                 s.list(c, p);
+            } else if (s.nav.active) {
+                const empty = ui.div(c).row().wFull().h(row_h).px(18).itemsCenter();
+                defer empty.end();
+                ui.text(c, if (s.nav.note.len > 0) s.nav.note else "No matching items in this folder", .{ .size = 12.5, .color = p.sub });
             }
             ui.spacer(c);
             s.footer(c, p);
@@ -222,9 +253,17 @@ pub const Nanolight = struct {
         if (c.shortcut(.{ .key = ',', .cmd = true })) return s.openSettings();
         // ⌘↩: a search in the browser rather than in the panel.
         if (c.shortcut(.{ .key = S.enter, .cmd = true })) s.activateOut(c);
-        // Tab takes the faint completion, as → does.
-        const more = s.completion();
-        if (more.len > 0 and c.shortcut(.{ .key = S.tab })) s.take(more);
+        if (s.book != null and c.shortcut(.{ .key = 'a', .cmd = true, .shift = true })) s.assignSelected();
+        if (s.nav.active and c.shortcut(.{ .key = S.up, .cmd = true })) s.parentFolder();
+        var tab = c.shortcut(.{ .key = S.tab });
+        for (c.input.ops) |op| if (op == .command and op.command == .insert_tab and !c.input.shift) {
+            tab = true;
+        };
+        if (!tab) s.tab_latched = false;
+        if (tab and !s.tab_latched and s.atEnd(c)) {
+            s.tab_latched = true;
+            _ = s.completeSelected();
+        }
         const n = s.res.n;
         if (c.shortcut(.{ .key = S.down }) or c.shortcut(.{ .key = 'n', .ctrl = true })) {
             if (n > 0) s.sel = (s.sel + 1) % n;
@@ -238,7 +277,17 @@ pub const Nanolight = struct {
             s.activate(c);
         };
         if (c.shortcut(.{ .key = S.escape })) {
-            if (s.query.text().len > 0) s.query.clear() else if (s.host) |h| h.hide(h.ctx);
+            if (s.nav.active) {
+                s.navigation_handled = true;
+                if (s.nav.leaf(s.query.text()).len > 0) s.query.set(s.nav.prefix()) else s.parentFolder();
+                s.query.focus();
+            } else if (s.query.text().len > 0) {
+                s.query.clear();
+            } else if (s.picking) {
+                // Back to Settings, no app chosen.
+                s.picking = false;
+                s.settings_ui.show();
+            } else if (s.host) |h| h.hide(h.ctx);
         }
     }
 
@@ -247,16 +296,229 @@ pub const Nanolight = struct {
         defer bar.end();
         ui.icon(c, "magnifyingglass", .{ .size = 19, .weight = .medium, .color = p.sub, .frame = 22 });
         s.rebuild();
+        const before_len = s.query.text().len;
+        const before_hash = std.hash.Wyhash.hash(0, s.query.text());
+        const selected = s.selectedItem();
+        var old_leaf: [64]u8 = undefined;
+        const leaf_text = s.leaf();
+        const old_len = if (leaf_text.len <= old_leaf.len) leaf_text.len else 0;
+        @memcpy(old_leaf[0..old_len], leaf_text[0..old_len]);
+        // Native input methods deliver Tab as a text command as well as
+        // a key. A completed item must not also move focus out of search.
+        const original_ops = c.input.ops;
+        const original_key = c.input.key;
+        defer c.input.ops = original_ops;
+        defer c.input.key = original_key;
+        const navigated = s.navigation_handled;
+        s.navigation_handled = false;
+        if (navigated) c.input.key = null;
+        if (s.tab_latched or navigated) {
+            const ops = c.arena.allocator().alloc(ui.TextOp, original_ops.len) catch unreachable;
+            var nops: usize = 0;
+            for (original_ops) |op| {
+                if (s.tab_latched and op == .command and op.command == .insert_tab) continue;
+                if (navigated and op == .command and (op.command == .move_line_start or op.command == .move_up or op.command == .cancel)) continue;
+                ops[nops] = op;
+                nops += 1;
+            }
+            c.input.ops = ops[0..nops];
+        }
         const r = ui.textField(c, &s.query, .{
             .suggestion = s.completion(),
             .bare = true,
             .size = 21,
             .width = .fill,
-            .placeholder = "Search apps, do math, ask Grok…",
+            .placeholder = if (s.picking_alias) "Choose an item for an abbreviation…" else if (s.picking) "Choose an app for a shortcut…" else "Search apps, files, settings…",
             .placeholder_color = p.sub.alpha(0.75),
             .color = p.text,
         });
+        if (r.accepted) if (selected) |item| {
+            if (!s.picking) if (s.book) |b| b.learn(s.scope(), old_leaf[0..old_len], item);
+            s.accepted.set(s.query.text(), item.path);
+        };
+        const q = s.query.text();
+        if (q.len == before_len + 1 and q[q.len - 1] == '/' and std.hash.Wyhash.hash(0, q[0..before_len]) == before_hash and before_len > 0) {
+            if (selected) |item| if (item.kind == .folder) {
+                const math = !s.nav.active and mathPrefix(q[0..before_len]) and !s.accepted.matches(q[0..before_len], item.path);
+                if (!math) s.enterFolder(item, old_leaf[0..old_len]);
+            };
+        }
         return r.submitted;
+    }
+
+    fn atEnd(s: *const Nanolight, c: *ui.Context) bool {
+        if (s.query.want_selection) |sel| return sel[0] == s.query.text().len and sel[1] == sel[0];
+        if (s.query.want_caret) |at| return at == s.query.text().len;
+        if (c.edits.get(s.query.last_id)) |e| return e.caret == s.query.text().len and e.anchor == e.caret and e.marked == null;
+        return true;
+    }
+
+    pub fn activeIndex(s: *const Nanolight) *Index {
+        return if (s.nav.active) s.nav.index orelse s.index else s.index;
+    }
+
+    fn scope(s: *const Nanolight) []const u8 {
+        return if (s.nav.active) s.nav.path() else "";
+    }
+
+    fn mathPrefix(text: []const u8) bool {
+        var buf: [512]u8 = undefined;
+        const expression = std.fmt.bufPrint(&buf, "({s})+0", .{text}) catch return false;
+        return @import("calc.zig").eval(expression) != null;
+    }
+    fn leaf(s: *const Nanolight) []const u8 {
+        return if (s.nav.active) s.nav.leaf(s.query.text()) else s.query.text();
+    }
+
+    fn selectedItem(s: *const Nanolight) ?apps.App {
+        if (s.sel >= s.res.n or (s.nav.active and s.nav.loading)) return null;
+        const r = s.res.rows[s.sel];
+        return if (r.kind == .app) s.activeIndex().apps.items[r.app] else null;
+    }
+
+    fn requestFolder(s: *Nanolight, path: []const u8, prefix: []const u8) void {
+        if (!s.nav.set(path, prefix)) return;
+        s.res.n = 0;
+        s.sel = 0;
+        s.back();
+        if (s.host) |h| if (h.browse) |f| {
+            f(h.ctx, s.nav.path());
+            return;
+        };
+        // Tests and renderers without a host can browse catalog entries.
+        s.nav.index = s.index;
+        s.nav.loading = false;
+        s.nav.note = "";
+        s.countChildren();
+    }
+
+    pub fn browsed(s: *Nanolight, path: []const u8, ix: *Index, note: []const u8) void {
+        if (!s.nav.active or !std.mem.eql(u8, s.nav.path(), path)) return;
+        s.nav.index = ix;
+        s.nav.loading = false;
+        s.nav.note = note;
+        s.nav.status = note;
+        s.countChildren();
+        s.built = 1;
+    }
+
+    fn countChildren(s: *Nanolight) void {
+        s.nav.count = 0;
+        const ix = s.nav.index orelse return;
+        for (ix.apps.items) |a| if (!std.mem.eql(u8, a.path, s.nav.path()) and std.mem.eql(u8, std.fs.path.dirname(a.path) orelse "", s.nav.path())) {
+            s.nav.count += 1;
+        };
+    }
+
+    pub fn leaveFolder(s: *Nanolight) void {
+        const active = s.nav.active;
+        s.nav.clear();
+        if (active) if (s.host) |h| if (h.browse) |f| f(h.ctx, null);
+        s.built = 1;
+    }
+
+    fn folderMatch(s: *Nanolight, ix: *Index, query: []const u8, scope_in: []const u8) ?apps.App {
+        const choices = if (s.book) |b| b.matches(scope_in, query) else abbreviations.Matches{};
+        const ranking: navigation.Ranking = .{ .index = ix, .scope = scope_in, .choices = choices, .folders_only = true, .accepted = &s.accepted, .query = query };
+        var best: [1]search_mod.Ranked = undefined;
+        if (search_mod.rankWith(query, ix.names.items, ix.launches.items, &best, ranking.options()) == 0) return null;
+        return ix.apps.items[best[0].index];
+    }
+
+    fn enterFolder(s: *Nanolight, item: apps.App, abbreviation: []const u8) void {
+        if (s.picking and !s.picking_alias) return;
+        if (!s.picking) if (s.book) |b| b.learn(s.scope(), abbreviation, item);
+        var prefix_buf: [navigation.max_path]u8 = undefined;
+        const prefix = std.fmt.bufPrint(&prefix_buf, "{s}{s}/", .{ if (s.nav.active) s.nav.prefix() else "", item.name }) catch return;
+        // Copy the path before invalidating a borrowed directory index.
+        var path_buf: [navigation.max_path]u8 = undefined;
+        if (item.path.len >= path_buf.len) return;
+        @memcpy(path_buf[0..item.path.len], item.path);
+        s.query.set(prefix);
+        s.query.want_selection = .{ prefix.len, prefix.len };
+        s.requestFolder(path_buf[0..item.path.len], prefix);
+        s.built = 1;
+    }
+
+    /// Resolve one explicit directory at a time. A pasted multi-component
+    /// path resumes here as each directory's asynchronous answer arrives.
+    fn route(s: *Nanolight) void {
+        const q = s.query.text();
+        if (s.nav.active and !s.nav.containsQuery(q)) s.leaveFolder();
+        if (s.picking and !s.picking_alias) return;
+        for (0..64) |_| {
+            if (s.nav.active) {
+                if (s.nav.loading) return;
+                const remaining = s.nav.leaf(q);
+                const slash = std.mem.indexOfScalar(u8, remaining, '/') orelse {
+                    s.nav.note = s.nav.status;
+                    return;
+                };
+                const part = remaining[0..slash];
+                if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) {
+                    s.nav.note = "Use the parent-folder shortcut to go back.";
+                    return;
+                }
+                const item = s.folderMatch(s.activeIndex(), part, s.nav.path()) orelse {
+                    s.nav.note = "Folder not found, or it is a link or package.";
+                    return;
+                };
+                const prefix_len = s.nav.prefix_len + slash + 1;
+                var path_buf: [navigation.max_path]u8 = undefined;
+                if (item.path.len >= path_buf.len) return;
+                @memcpy(path_buf[0..item.path.len], item.path);
+                s.requestFolder(path_buf[0..item.path.len], q[0..prefix_len]);
+                continue;
+            }
+            if (@import("calc.zig").eval(q) != null) return;
+            const slash = std.mem.indexOfScalar(u8, q, '/') orelse return;
+            if (@import("builtin").os.tag == .windows and slash == 2 and std.ascii.isAlphabetic(q[0]) and q[1] == ':') {
+                s.requestFolder(q[0..3], q[0..3]);
+                continue;
+            }
+            // Keep URL schemes and an unfinished division expression in
+            // their existing modes, even if similarly named folders exist.
+            if (std.mem.indexOfScalar(u8, q[0..slash], ':') != null) return;
+            if (slash > 0 and mathPrefix(q[0..slash])) return;
+            if (slash == 0) {
+                if (@import("builtin").os.tag == .windows) {
+                    const home = (if (s.host) |h| h.home else null) orelse return;
+                    if (home.len < 2 or home[1] != ':') return;
+                    var drive: [3]u8 = .{ home[0], ':', '/' };
+                    s.requestFolder(&drive, "/");
+                } else s.requestFolder("/", "/");
+            } else if (std.mem.eql(u8, q[0..slash], "~")) {
+                const home = if (s.host) |h| h.home else null;
+                s.requestFolder(home orelse return, q[0 .. slash + 1]);
+            } else {
+                const item = s.folderMatch(s.index, q[0..slash], "") orelse return;
+                s.requestFolder(item.path, q[0 .. slash + 1]);
+            }
+        }
+        s.nav.note = "That path contains too many folder levels.";
+    }
+
+    pub fn parentFolder(s: *Nanolight) void {
+        if (!s.nav.active) return;
+        s.navigation_handled = true;
+        var query_buf: [navigation.max_path]u8 = undefined;
+        const prefix = s.nav.prefix();
+        const without_slash = prefix[0 .. prefix.len - 1];
+        const prior = std.mem.lastIndexOfScalar(u8, without_slash, '/');
+        if (prior == null or s.nav.path().len == 1) {
+            const text = std.fmt.bufPrint(&query_buf, "{s}", .{without_slash}) catch return;
+            s.leaveFolder();
+            s.query.set(text);
+        } else {
+            const parent = std.fs.path.dirname(s.nav.path()) orelse return;
+            const text = std.fmt.bufPrint(&query_buf, "{s}", .{without_slash}) catch return;
+            var path_buf: [navigation.max_path]u8 = undefined;
+            @memcpy(path_buf[0..parent.len], parent);
+            s.query.set(text);
+            s.requestFolder(path_buf[0..parent.len], text[0 .. prior.? + 1]);
+        }
+        s.query.focus();
+        s.built = 1;
     }
 
     /// What the query is the start of, drawn faintly after the caret; →
@@ -265,11 +527,12 @@ pub const Nanolight = struct {
     /// words ("liquid gl" → "ass"), so it is one key away, not a walk
     /// down the rows. Return never takes it: Return is the selected row.
     fn completion(s: *const Nanolight) []const u8 {
-        const q = s.query.text();
-        if (q.len == 0 or s.res.n == 0 or std.hash.Wyhash.hash(0, q) == s.revealed) return "";
-        const r = s.res.rows[0];
+        const q = s.leaf();
+        if (q.len == 0 or s.res.n == 0 or std.hash.Wyhash.hash(0, s.query.text()) == s.revealed) return "";
+        const selected = s.res.rows[@min(s.sel, s.res.n - 1)];
+        const r = if (selected.kind == .app) selected else s.res.rows[0];
         if (r.kind == .app) {
-            const name = s.index.apps.items[r.app].name;
+            const name = s.activeIndex().apps.items[r.app].name;
             if (name.len <= q.len or !std.ascii.startsWithIgnoreCase(name, q)) return "";
             return name[q.len..];
         }
@@ -281,16 +544,27 @@ pub const Nanolight = struct {
         return "";
     }
 
-    /// The completion `more` added to the query, the caret after it.
-    fn take(s: *Nanolight, more: []const u8) void {
-        var buf: [suggest.max_len * 2]u8 = undefined;
-        const q = s.query.text();
-        if (q.len + more.len > buf.len) return;
-        @memcpy(buf[0..q.len], q);
-        @memcpy(buf[q.len..][0..more.len], more);
-        const len = q.len + more.len;
-        s.query.set(buf[0..len]);
-        s.query.want_selection = .{ len, len };
+    /// Accept the selected item and learn the abbreviation before
+    /// replacing the final path component. Web completions stay inline.
+    pub fn completeSelected(s: *Nanolight) bool {
+        if (s.selectedItem()) |item| {
+            if (!s.picking) if (s.book) |b| b.learn(s.scope(), s.leaf(), item);
+            var buf: [navigation.max_path]u8 = undefined;
+            const text = std.fmt.bufPrint(&buf, "{s}{s}", .{ if (s.nav.active) s.nav.prefix() else "", item.name }) catch return false;
+            s.query.set(text);
+            s.query.want_selection = .{ text.len, text.len };
+            s.accepted.set(text, item.path);
+            s.query.focus();
+            return true;
+        }
+        const more = s.completion();
+        if (more.len == 0) return false;
+        var buf: [navigation.max_path]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{s}{s}", .{ s.query.text(), more }) catch return false;
+        s.query.set(text);
+        s.query.want_selection = .{ text.len, text.len };
+        s.query.focus();
+        return true;
     }
 
     /// The rows for the query, if it changed since they were built: with
@@ -300,8 +574,11 @@ pub const Nanolight = struct {
         const h = std.hash.Wyhash.hash(0, q);
         if (h == s.built) return;
         s.built = h;
+        if (s.accepted.text_len > 0 and !std.ascii.eqlIgnoreCase(s.accepted.text_buf[0..s.accepted.text_len], q)) s.accepted.text_len = 0;
+        s.route();
+        s.built = h;
         s.web.n = 0;
-        if (s.host) |host| if (host.suggest) |ask| if (s.suggest_on and suggest.eligible(q) and @import("calc.zig").eval(q) == null) {
+        if (!s.nav.active) if (s.host) |host| if (host.suggest) |ask| if (s.suggest_on and suggest.eligible(q) and @import("calc.zig").eval(q) == null) {
             if (!s.cache.lookup(q, &s.web)) ask(host.ctx, q);
         };
         s.fill();
@@ -311,10 +588,45 @@ pub const Nanolight = struct {
     }
 
     fn fill(s: *Nanolight) void {
+        const ix = s.activeIndex();
+        const query = s.leaf();
+        const choices = if (s.book) |b| b.matches(s.scope(), query) else abbreviations.Matches{};
+        const ranking: navigation.Ranking = .{ .index = ix, .choices = choices, .scope = s.scope(), .accepted = &s.accepted, .query = s.query.text() };
+        if (s.nav.active) {
+            s.res.buildFolder(query, if (s.nav.index == null or s.nav.loading or std.mem.indexOfScalar(u8, query, '/') != null) &.{} else ix.names.items, ix.launches.items, ranking.options());
+            return;
+        }
         var sug: [results.max_apps]u32 = undefined;
-        const ns = s.index.suggestions(&sug);
+        const ns = ix.suggestions(&sug);
         var web: [suggest.max_rows][]const u8 = undefined;
-        s.res.build(s.query.text(), s.index.names.items, s.index.launches.items, sug[0..ns], s.web.slices(&web));
+        s.res.buildWith(s.query.text(), ix.names.items, ix.launches.items, sug[0..ns], s.web.slices(&web), ranking.options());
+        s.res.mixed = false;
+        for (s.res.slice()) |r| if (r.kind == .app and ix.apps.items[r.app].kind != .app) {
+            s.res.mixed = true;
+            break;
+        };
+    }
+
+    /// Background discovery can finish while the user moves through the
+    /// list. Keep the selected target by path, never by its old position.
+    /// Ownership of `fresh` moves into the existing Index pointer.
+    pub fn reindex(s: *Nanolight, fresh: Index) void {
+        var selected: ?Row = if (s.sel < s.res.n) s.res.rows[s.sel] else null;
+        const independent = s.nav.active and s.nav.index != null and s.nav.index.? != s.index;
+        if (!independent) if (selected) |*r| if (r.kind == .app) {
+            if (fresh.findPath(s.index.apps.items[r.app].path)) |i| r.app = i else selected = null;
+        };
+        s.index.deinit();
+        s.index.* = fresh;
+        s.built = 1;
+        s.rebuild();
+        if (selected) |wanted| for (s.res.slice(), 0..) |r, i| {
+            if (r.kind != wanted.kind) continue;
+            if (r.kind == .app and r.app != wanted.app) continue;
+            if (r.kind == .suggest and r.web != wanted.web) continue;
+            s.sel = i;
+            break;
+        };
     }
 
     /// Google's completions of `typed` (what `Host.suggest` asked): kept,
@@ -322,6 +634,8 @@ pub const Nanolight = struct {
     /// row it was on, wherever that row now is: Return a moment after
     /// typing does what the panel showed, not a completion that just came.
     pub fn answered(s: *Nanolight, typed: []const u8, said: *const suggest.List) void {
+        // Turned off while it was asked: nothing is shown, or kept.
+        if (!s.suggest_on or s.nav.active) return;
         s.cache.put(typed, said);
         if (!suggest.same(typed, s.query.text())) return;
         const was: ?Row = if (s.sel < s.res.n) s.res.rows[s.sel] else null;
@@ -394,9 +708,11 @@ pub const Nanolight = struct {
         switch (r.kind) {
             .calc => unreachable,
             .app => {
-                const a = s.index.apps.items[r.app];
-                ui.richText(c, a.name, s.highlight(i, r, p), .{ .size = 13.5, .weight = .medium, .color = p.text.alpha(0.82) });
-                ui.text(c, a.folder, .{ .size = 12, .color = p.sub.alpha(0.8) });
+                const a = s.activeIndex().apps.items[r.app];
+                const words = ui.div(c).column().grow().minW(0).gap(2);
+                defer words.end();
+                ui.richText(c, a.name, s.highlight(i, r, p), .{ .size = 13.5, .weight = .medium, .color = p.text.alpha(0.82), .truncate = .ellipsis });
+                ui.text(c, a.folder, .{ .size = 11, .color = p.sub.alpha(0.8), .truncate = .ellipsis });
             },
             .settings => {
                 ui.text(c, "Nanolight Settings", .{ .size = 13.5, .weight = .medium, .color = p.text });
@@ -433,10 +749,10 @@ pub const Nanolight = struct {
 
     /// The row's picture: the app's icon, or a symbol on a quiet tile.
     fn tile(s: *Nanolight, c: *ui.Context, p: Palette, r: Row) void {
-        if (r.kind == .app) if (s.index.icon(r.app)) |png| {
+        if (r.kind == .app) if (s.activeIndex().icon(r.app)) |png| {
             const box = ui.div(c).size(26, 26).center();
             defer box.end();
-            _ = ui.image(c, .{ .key = s.index.apps.items[r.app].path, .bytes = png, .max_width = 26, .max_height = 26, .radius = 0, .scale = 1 });
+            _ = ui.image(c, .{ .key = s.activeIndex().apps.items[r.app].path, .bytes = png, .max_width = 26, .max_height = 26, .radius = 0, .scale = 1 });
             return;
         };
         const big = r.kind == .calc;
@@ -453,6 +769,13 @@ pub const Nanolight = struct {
             .search_web => "globe",
             .suggest => "magnifyingglass",
             .settings => "gearshape",
+            .app => switch (s.activeIndex().apps.items[r.app].kind) {
+                .command => "bolt.fill",
+                .folder => "folder",
+                .file => "doc",
+                .setting => "gearshape",
+                .app => "app.dashed",
+            },
             else => "app.dashed",
         }, .{ .size = if (big) 16 else 13, .weight = .medium, .color = p.text });
     }
@@ -486,8 +809,11 @@ pub const Nanolight = struct {
         const bar = ui.div(c).row().wFull().h(footer_h).px(16).gap(8).itemsCenter();
         defer bar.end();
         appIcon(c, 16);
-        ui.textf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.8) }, "{s} · {d} apps", .{ if (s.note.len > 0) s.note else "Nanolight", s.index.apps.items.len });
-        ui.spacer(c);
+        {
+            const info = ui.div(c).grow().minW(0);
+            defer info.end();
+            ui.textf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.8), .truncate = .ellipsis }, "{s} · {d} items", .{ if (s.nav.active) (if (s.nav.note.len > 0) s.nav.note else "Folder") else if (s.note.len > 0) s.note else "Nanolight", if (s.nav.active) s.nav.count else s.index.apps.items.len });
+        }
         {
             ui.key(c, "settings-gear");
             const g = ui.div(c).size(26, 26).rounded(7).center().control().hover(p.sel);
@@ -504,18 +830,33 @@ pub const Nanolight = struct {
             ui.kbd(c, "esc");
             return;
         }
-        if (s.res.n == 0) return;
-        ui.text(c, s.res.rows[@min(s.sel, s.res.n - 1)].kind.action(), .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
+        if (s.res.n == 0) {
+            if (s.nav.active) {
+                ui.text(c, "Parent Folder", .{ .size = 12, .color = p.sub });
+                ui.kbd(c, results.mod ++ "↑");
+            }
+            return;
+        }
+        const cur = s.res.rows[@min(s.sel, s.res.n - 1)];
+        if (s.book != null and !s.picking and cur.kind == .app) {
+            const alias = ui.div(c).row().h(24).px(7).rounded(6).control().hover(p.sel);
+            defer alias.end();
+            if (alias.clicked()) s.assignSelected();
+            ui.text(c, "Abbreviation…", .{ .size = 11.5, .color = p.sub });
+        }
+        const action = if (!s.picking) (if (cur.kind == .app) s.activeIndex().apps.items[cur.app].kind.action() else cur.kind.action()) else if (s.pickable(cur)) (if (s.picking_alias) "Choose Item" else "Choose App") else "Not an App";
+        ui.text(c, action, .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
         ui.kbd(c, "↩");
         ui.div(c).w(1).h(14).bg(p.hair).end();
-        ui.text(c, "Close", .{ .size = 12, .color = p.sub.alpha(0.8) });
-        ui.kbd(c, "esc");
+        ui.text(c, if (s.nav.active) "Parent" else "Close", .{ .size = 12, .color = p.sub.alpha(0.8) });
+        ui.kbd(c, if (s.nav.active) results.mod ++ "↑" else "esc");
     }
 
     /// Return on the selected row.
     pub fn activate(s: *Nanolight, c: *ui.Context) void {
         if (s.res.n == 0) return;
         const r = s.res.rows[@min(s.sel, s.res.n - 1)];
+        if (s.picking) return s.chose(r);
         switch (r.kind) {
             .calc => {
                 var buf: [64]u8 = undefined;
@@ -525,8 +866,19 @@ pub const Nanolight = struct {
                 return;
             },
             .app => {
-                s.index.opened(r.app, s.kv);
-                s.go(s.index.apps.items[r.app].path);
+                const ix = s.activeIndex();
+                const item = ix.apps.items[r.app];
+                if (s.book) |b| b.learn(s.scope(), s.leaf(), item);
+                if (ix != s.index) if (s.kv) |kv| ix.load(kv);
+                ix.opened(r.app, s.kv);
+                if (ix != s.index) {
+                    if (item.kind == .app) {
+                        for (s.index.apps.items, s.index.launches.items) |a, *count| if (a.kind == .app and std.ascii.eqlIgnoreCase(a.name, item.name)) {
+                            count.* = @max(count.*, ix.launches.items[r.app]);
+                        };
+                    } else if (s.index.findPath(item.path)) |i| s.index.launches.items[i] = @max(s.index.launches.items[i], ix.launches.items[r.app]);
+                }
+                s.go(item.path);
             },
             .ask_grok, .search_x => s.go(results.url(&s.url_buf, r.kind, s.query.text())),
             .search_web => s.search(s.query.text(), !s.searches_out),
@@ -560,6 +912,51 @@ pub const Nanolight = struct {
         s.previewing = true;
         s.preview_q = std.hash.Wyhash.hash(0, s.query.text());
         show(h.ctx, u);
+    }
+
+    /// Choosing an app for a shortcut (Settings' App Shortcuts): the
+    /// search lists them as ever, and Return takes one back to Settings.
+    pub fn pickApp(s: *Nanolight) void {
+        s.leaveFolder();
+        s.picking = true;
+        s.picking_alias = false;
+        s.query.clear();
+        s.query.focus();
+        s.sel = 0;
+        s.built = 1;
+    }
+
+    /// Whether a row can have a shortcut: an app's (not a command's).
+    pub fn pickable(s: *const Nanolight, r: Row) bool {
+        if (r.kind != .app) return false;
+        if (s.picking_alias) return true;
+        const a = s.activeIndex().apps.items[r.app];
+        return a.kind == .app and std.ascii.endsWithIgnoreCase(a.path, ".app");
+    }
+
+    fn chose(s: *Nanolight, r: Row) void {
+        if (!s.pickable(r)) return;
+        const a = s.activeIndex().apps.items[r.app];
+        if (s.picking_alias) {
+            s.picking = false;
+            s.picking_alias = false;
+            s.settings_ui.chooseAlias(s, a, s.leaf());
+            return;
+        }
+        s.picking = false;
+        s.query.clear();
+        s.settings_ui.chooseApp(s, a.name, a.path);
+    }
+
+    pub fn pickAlias(s: *Nanolight) void {
+        s.pickApp();
+        s.picking_alias = true;
+    }
+
+    pub fn assignSelected(s: *Nanolight) void {
+        const item = s.selectedItem() orelse return;
+        if (s.book == null) return;
+        s.settings_ui.chooseAlias(s, item, s.leaf());
     }
 
     pub fn openSettings(s: *Nanolight) void {

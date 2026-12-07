@@ -7,6 +7,8 @@ const Index = @import("apps.zig").Index;
 const view = @import("view.zig");
 
 test {
+    _ = @import("tests_native.zig");
+    _ = @import("extension_clipboard.zig");
     _ = @import("search.zig");
     _ = @import("calc.zig");
     _ = @import("results.zig");
@@ -15,15 +17,19 @@ test {
     _ = @import("settings.zig");
     _ = @import("apps.zig");
     _ = @import("shortcut.zig");
-    _ = @import("raycast_model.zig");
-    _ = @import("raycast.zig");
-    _ = @import("raycast_view.zig");
+    _ = @import("command_model.zig");
+    _ = @import("command_view.zig");
     _ = @import("script_commands.zig");
     _ = @import("script_run.zig");
     _ = @import("tests_ext.zig");
     _ = @import("tests_prefs.zig");
+    _ = @import("tests_folders.zig");
+    _ = @import("tests_navigation.zig");
+    _ = @import("folder_scan.zig");
     switch (@import("builtin").os.tag) {
         .macos => {
+            _ = @import("ime_level.zig");
+            _ = @import("panel_mac.zig");
             _ = @import("single_mac.zig");
             _ = @import("clickthrough.zig");
             _ = @import("hotkey_mac.zig");
@@ -86,10 +92,10 @@ test "the panel finds, moves, answers and hands off" {
     try std.testing.expect(t.hasText("Suggestions"));
     try std.testing.expect(t.hasText("Safari"));
     // After an automatic update, the footer says so in place of the name.
-    try std.testing.expect(t.hasText("Nanolight · 5 apps"));
+    try std.testing.expect(t.hasText("Nanolight · 5 items"));
     s.note = "Updated to 0.1.3";
     t.settle(1);
-    try std.testing.expect(t.hasText("Updated to 0.1.3 · 5 apps"));
+    try std.testing.expect(t.hasText("Updated to 0.1.3 · 5 items"));
     s.note = "";
 
     // The top app's name completes what is typed; → takes it.
@@ -268,8 +274,10 @@ test "Google's completions land below, and a search shows in the panel" {
     try std.testing.expect(web.probe.hidden);
     s.reveal();
     try std.testing.expect(web.page_len == null);
+    try std.testing.expectEqualStrings("", s.query.text());
     web.probe = .{};
     t.settle(1);
+    press(&t, &.{.{ .insert = "pizzas" }});
     while (s.res.rows[s.sel].kind != .search_web) _ = t.shortcut(.{ .key = ui.Shortcut.down });
     try std.testing.expect(t.shortcut(.{ .key = ui.Shortcut.enter, .cmd = true }));
     try std.testing.expectEqualStrings("https://www.google.com/search?q=pizzas", web.probe.opened[0..web.probe.opened_len]);
@@ -358,6 +366,14 @@ pub const Prefs = struct {
     suggest_sets: u8 = 0,
     searches_out: ?bool = null,
     menu_bar_on: bool = true,
+    keys: @import("app_keys.zig").AppKeys = .{},
+    folders: @import("folders.zig").Folders = .{},
+    folder_controls: bool = false,
+    folder_picks: usize = 0,
+    book: ?*@import("abbreviations.zig").Book = null,
+    server_addr: [256]u8 = undefined,
+    server_len: usize = 0,
+    signed_in: u8 = 0,
     box: SettingsHost = undefined,
 
     pub fn init(p: *Prefs) void {
@@ -366,15 +382,28 @@ pub const Prefs = struct {
             .choice = choice,
             .apply = apply,
             .record = record,
+            .app_keys = appKeys,
+            .bind_app = bindApp,
+            .unbind_app = unbindApp,
+            .folders = if (p.folder_controls) folderList else null,
+            .add_folders = if (p.folder_controls) addFolders else null,
+            .remove_folder = if (p.folder_controls) removeFolder else null,
+            .aliases = if (p.book != null) aliasList else null,
+            .set_alias = if (p.book != null) setAlias else null,
+            .remove_alias = if (p.book != null) removeAlias else null,
+            .forget_aliases = if (p.book != null) forgetAliases else null,
             .login = login,
             .suggest = suggestSet,
             .searches_out = searchesOut,
             .menu_bar = menuBar,
             .account = acct,
-            .email = email,
-            .sign_in = noop,
+            .server = server,
+            .set_server = setServer,
+            .sync_name = empty,
+            .sync_note = empty,
+            .user_code = empty,
+            .sign_in = signIn,
             .sign_out = noop,
-            .terms = noop,
             .version = ver,
             .ready = ready,
             .check = noop,
@@ -422,8 +451,59 @@ pub const Prefs = struct {
     fn acct(_: *anyopaque) @import("account.zig").State {
         return .signed_out;
     }
-    fn email(_: *anyopaque) []const u8 {
+    fn empty(_: *anyopaque) []const u8 {
         return "";
+    }
+    fn appKeys(ctx: *anyopaque) []const @import("app_keys.zig").Binding {
+        return @as(*Prefs, @ptrCast(@alignCast(ctx))).keys.slice();
+    }
+    fn bindApp(ctx: *anyopaque, c: shortcut.Choice, name: []const u8, path: []const u8) @import("settings_host.zig").Bound {
+        const p: *Prefs = @ptrCast(@alignCast(ctx));
+        if (c.eql(p.key)) return .panel_key;
+        return if (p.keys.put(c, name, path) == .full) .full else .ok;
+    }
+    fn unbindApp(ctx: *anyopaque, i: usize) void {
+        @as(*Prefs, @ptrCast(@alignCast(ctx))).keys.remove(i);
+    }
+    fn folderList(ctx: *anyopaque) []const @import("folders.zig").Folder {
+        return @as(*Prefs, @ptrCast(@alignCast(ctx))).folders.slice();
+    }
+    fn addFolders(ctx: *anyopaque) void {
+        const p: *Prefs = @ptrCast(@alignCast(ctx));
+        p.folder_picks += 1;
+        _ = p.folders.put(if (@import("builtin").os.tag == .windows) "C:\\Chosen Folder" else "/Chosen Folder");
+    }
+    fn removeFolder(ctx: *anyopaque, i: usize) void {
+        @as(*Prefs, @ptrCast(@alignCast(ctx))).folders.remove(i);
+    }
+    fn aliasList(ctx: *anyopaque) []const @import("abbreviations.zig").Entry {
+        return @as(*Prefs, @ptrCast(@alignCast(ctx))).book.?.entries.items;
+    }
+    fn setAlias(ctx: *anyopaque, query: []const u8, item: @import("apps.zig").App) bool {
+        const p: *Prefs = @ptrCast(@alignCast(ctx));
+        p.book.?.assign(query, item) catch return false;
+        return true;
+    }
+    fn removeAlias(ctx: *anyopaque, i: usize) void {
+        const p: *Prefs = @ptrCast(@alignCast(ctx));
+        p.book.?.forget(i) catch {};
+    }
+    fn forgetAliases(ctx: *anyopaque) void {
+        const p: *Prefs = @ptrCast(@alignCast(ctx));
+        p.book.?.forgetLearned() catch {};
+    }
+    fn server(ctx: *anyopaque) []const u8 {
+        const p: *Prefs = @ptrCast(@alignCast(ctx));
+        return p.server_addr[0..p.server_len];
+    }
+    fn setServer(ctx: *anyopaque, typed: []const u8) bool {
+        const p: *Prefs = @ptrCast(@alignCast(ctx));
+        const b = @import("account.zig").normalize(&p.server_addr, typed) orelse return false;
+        p.server_len = b.len;
+        return true;
+    }
+    fn signIn(ctx: *anyopaque) void {
+        @as(*Prefs, @ptrCast(@alignCast(ctx))).signed_in += 1;
     }
     fn ver(_: *anyopaque) []const u8 {
         return "0.1.0";
@@ -465,8 +545,8 @@ test "settings opens from ⌘,, from typing, and from the gear" {
     try std.testing.expect(s.settings_ui.open);
     try std.testing.expect(t.hasText("Google Suggestions"));
     try std.testing.expect(t.hasText("Open at Login"));
-    try std.testing.expect(t.hasText("Sign In with Codegraff"));
-    try std.testing.expect(t.hasText("Terms & Privacy"));
+    try std.testing.expect(t.hasText("Connect"));
+    try std.testing.expect(!t.containsText("Codegraff"));
     try std.testing.expect(t.hasText("Check for Updates"));
     _ = t.shortcut(.{ .key = ui.Shortcut.escape });
     t.settle(1);
@@ -580,4 +660,25 @@ test "on a PC the panel's keys are Ctrl's, and Settings says so" {
     try std.testing.expect(t.hasText("This PC"));
     try std.testing.expect(t.hasText("Alt Space"));
     try std.testing.expect(t.hasText("Sync Across Computers"));
+}
+
+test "\"settings\" with many matching apps and Google's completions still fits" {
+    const gpa = std.testing.allocator;
+    var ix: Index = .init(gpa);
+    defer ix.deinit();
+    ix.starters = &mac_starters;
+    for (0..9) |i| {
+        var name: [32]u8 = undefined;
+        var path: [64]u8 = undefined;
+        const n = try std.fmt.bufPrint(&name, "Settings Helper {d}", .{i});
+        try ix.add(n, try std.fmt.bufPrint(&path, "/Applications/{s}.app", .{n}));
+    }
+    var s: view.Nanolight = .{ .index = &ix };
+    defer s.query.deinit();
+    s.query.set("settings");
+    s.rebuild();
+    var four: @import("suggest.zig").List = .{};
+    for ([_][]const u8{ "settings a", "settings b", "settings c", "settings d" }) |w| four.push(w);
+    s.answered("settings", &four);
+    try std.testing.expect(s.height() <= view.max_height);
 }

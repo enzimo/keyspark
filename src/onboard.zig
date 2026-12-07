@@ -59,6 +59,9 @@ pub const Onboard = struct {
     reopened: bool = false,
     reopened_at: ?f64 = null,
     login: bool = false,
+    /// Why no key can be had here at all (Wayland: hotkey.unavailable),
+    /// said in place of the key's status; the step to try it is skipped.
+    unavailable: ?[]const u8 = null,
 
     pub fn start(o: *Onboard, choice: Choice) void {
         o.active = true;
@@ -120,7 +123,7 @@ pub const Onboard = struct {
     fn keyStep(o: *Onboard, c: *ui.Context, p: Palette, enter: bool) void {
         if (c.input.key == .left) o.choice = o.choice.step(-1);
         if (c.input.key == .right) o.choice = o.choice.step(1);
-        if (enter) return o.next(c, .try_it);
+        if (enter) return o.next(c, if (o.unavailable != null) .done else .try_it);
         {
             const top = ui.div(c).row().wFull().px(28).pt(28).pb(22).gap(16).itemsCenter();
             defer top.end();
@@ -150,6 +153,14 @@ pub const Onboard = struct {
                 if (b.clicked()) o.choice = ch;
                 ui.text(c, c.print("{f}", .{ch}), .{ .size = 14, .weight = if (on) .semibold else .medium, .color = if (on) p.text else p.sub });
             }
+        }
+        if (o.unavailable) |why| {
+            const warn: ui.Color = if (c.theme.dark) .hex(0xe0a33a) else .hex(0xb26b00);
+            const box = ui.div(c).row().wFull().gap(8).p(12).rounded(10).bg(warn.alpha(0.1));
+            defer box.end();
+            ui.icon(c, "exclamationmark.triangle.fill", .{ .size = 13, .color = warn });
+            ui.text(c, why, .{ .size = 13, .weight = .medium, .color = p.text });
+            return;
         }
         o.status(c, p);
         const sure = ui.div(c).row().gap(6).itemsCenter().pt(2);
@@ -309,7 +320,7 @@ pub const Onboard = struct {
         ui.textf(c, .{ .size = 12, .color = p.sub.alpha(0.8), .tabular = true }, "  {d} of 3", .{n + 1});
         ui.spacer(c);
         const action: []const u8 = switch (o.step) {
-            .key => if (o.clash().clear()) "Continue" else c.print("Use {f} anyway", .{o.choice}),
+            .key => if (o.unavailable != null or o.clash().clear()) "Continue" else c.print("Use {f} anyway", .{o.choice}),
             .try_it => "",
             .done => "Start searching",
         };

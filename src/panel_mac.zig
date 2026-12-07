@@ -1,15 +1,21 @@
 //! The panel's window on the Mac: a popover the shadow's margin bigger than
-//! the panel, never resized (a window resized on every frame of the
-//! height's spring shook as it searched: AppKit's new frame and Metal's
-//! next drawable don't land together); only the system's vibrancy under the
-//! panel follows its height. A menu bar app: no Dock icon.
+//! the panel, never resized (a window resized as it searched shook:
+//! AppKit's new frame and Metal's next drawable don't land together);
+//! only the system's vibrancy under the panel follows its height. A menu
+//! bar app: no Dock icon.
 const std = @import("std");
 const nanoui = @import("nanoui");
 const objc = nanoui.objc;
 const view = @import("view.zig");
+const Preview = @import("preview.zig").Preview;
 
 /// The system's glass under the panel, which the window's views keep.
 var glass: ?objc.Object = null;
+/// What moves with the next frame shown: the height the glass and the page
+/// go to, whether the page comes (true) or goes, and the page.
+var wanted: ?f32 = null;
+var page_to: ?bool = null;
+var page: ?*Preview = null;
 
 pub fn adjust(o: *nanoui.WindowOptions, hidden: bool, h: f32) void {
     o.width = if (hidden) view.width else view.width + 2 * view.shadow_margin;
@@ -26,6 +32,18 @@ pub fn setup(app: *nanoui.App, w: *nanoui.Window, s: *view.Nanolight, h: f32) vo
     s.window_fades = true;
     objc.msg(void, w.nswindow, "setHasShadow:", .{objc.NO});
     glass = backdrop(w, 18, h);
+    if (w.surface) |surface| {
+        surface.after_frame = afterFrame;
+        // Pinyin's candidates over the panel, not behind it (#39).
+        _ = @import("ime_level.zig").answerWindowLevel(surface.nsview);
+    }
+}
+
+/// The glass's corners to the theme's, as the panel's follow it.
+pub fn corners(radius: f32) void {
+    const g = glass orelse return;
+    const layer = objc.msg(?objc.Object, g, "layer", .{}) orelse return;
+    objc.msg(void, layer, "setCornerRadius:", .{@as(f64, radius)});
 }
 
 /// A fifth of the way down the main screen, centered.
@@ -43,11 +61,69 @@ pub fn place(w: *nanoui.Window) void {
     objc.msg(void, w.nswindow, "setAlphaValue:", .{@as(f64, 0)});
 }
 
-/// The glass to the panel's height, in the frame that draws it (a view's
-/// frame, not the window's: nothing is laid out again).
-pub fn resize(_: *nanoui.Window, h: f32) void {
-    const g = glass orelse return;
-    objc.msg(void, g, "setFrame:", .{glassFrame(h)});
+/// The glass and the page to the panel's height, in the frame that shows
+/// it: a key's frame only builds the panel, and its pixels come with the
+/// display's next refresh. Moved sooner, the glass stood a frame or two
+/// without the panel, or the panel's rows hung off the glass.
+pub fn resize(_: *nanoui.Window, h: f32, p: *Preview) void {
+    wanted = h;
+    page = p;
+}
+
+/// The page, loading now and seen with the frame that makes room for it;
+/// shown sooner, it stood over the rows.
+pub fn showPage(p: *Preview, w: *nanoui.Window, url: []const u8, h: f32) void {
+    page = p;
+    p.load(w, url, h);
+    page_to = true;
+    requestFrame(w);
+}
+
+/// The page, gone with the frame that replaces it: gone sooner, the last
+/// frame under it ("Searching Google…") showed for a refresh.
+pub fn hidePage(p: *Preview, w: *nanoui.Window) void {
+    page = p;
+    page_to = false;
+    requestFrame(w);
+}
+
+/// Not while hidden: a showing draws everything anyway.
+fn requestFrame(w: *nanoui.Window) void {
+    if (w.isVisible()) if (w.surface) |surface| surface.requestFrame();
+}
+
+const Step = enum { wait, ask, move };
+
+/// What a built frame does about a height still wanted: a frame with a
+/// drawable is shown now, so everything moves with it; a visible one
+/// without asks for one; a hidden window waits, drawing nothing, to show.
+fn stepFor(has_drawable: bool, visible: bool) Step {
+    if (has_drawable) return .move;
+    return if (visible) .ask else .wait;
+}
+
+/// True when native views moved: nanoui then presents this frame in the
+/// same transaction as they move.
+fn afterFrame(_: ?*anyopaque, s: *nanoui.Surface) bool {
+    if (wanted == null and page_to == null) return false;
+    switch (stepFor(s.renderer.given_drawable != null, s.visible())) {
+        .wait => return false,
+        .ask => {
+            s.requestFrame();
+            return false;
+        },
+        .move => {},
+    }
+    // The glass's own layers would otherwise ease to their new size.
+    objc.msg(void, objc.class("CATransaction"), "setDisableActions:", .{objc.YES});
+    if (wanted) |h| {
+        if (glass) |g| objc.msg(void, g, "setFrame:", .{glassFrame(h)});
+        if (page) |p| p.fit(h);
+    }
+    if (page) |p| if (page_to) |on| if (on) p.uncover() else p.hide();
+    wanted = null;
+    page_to = null;
+    return true;
 }
 
 /// Whether the panel has the keys.
@@ -112,4 +188,11 @@ fn backdrop(w: *nanoui.Window, radius: f64, height: f32) ?objc.Object {
 fn glassFrame(h: f32) objc.CGRect {
     const m = view.shadow_margin;
     return .{ .origin = .{ .x = m, .y = m }, .size = .{ .width = view.width, .height = h } };
+}
+
+test "the glass moves only with a frame that is being shown" {
+    try std.testing.expectEqual(Step.move, stepFor(true, true));
+    try std.testing.expectEqual(Step.ask, stepFor(false, true));
+    // Hidden, nothing asks for frames: an idle Nanolight stays idle.
+    try std.testing.expectEqual(Step.wait, stepFor(false, false));
 }

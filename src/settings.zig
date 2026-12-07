@@ -1,7 +1,8 @@
 //! What Nanolight syncs between a person's Macs, as one record: the key
 //! that opens it, whether Google's suggestions are on, and how often each
 //! app was opened (what an empty panel suggests). JSON, so the server keeps
-//! it as it came (the gateway's /v1/sync, collection `nanolight`).
+//! it as it came (the sync server's record `settings` in its `nanolight`
+//! collection: server/nanolight_sync.py, account.zig).
 //!
 //! Two Macs merge, never overwrite: the key and the suggestions go with
 //! whichever Mac changed them last (`at`), and each app keeps the higher
@@ -9,6 +10,9 @@
 const std = @import("std");
 
 pub const Launch = struct { name: []const u8, count: u16 };
+
+/// More apps than any computer has: a record listing more isn't one of ours.
+pub const max_launches = 4000;
 
 pub const Settings = struct {
     v: u8 = 1,
@@ -27,7 +31,7 @@ pub fn encode(gpa: std.mem.Allocator, s: Settings) ![]u8 {
 /// A record's body, or null when it isn't one of ours.
 pub fn decode(arena: std.mem.Allocator, body: []const u8) ?Settings {
     const s = std.json.parseFromSliceLeaky(Settings, arena, body, .{ .ignore_unknown_fields = true }) catch return null;
-    if (s.v != 1 or s.hotkey.len == 0 or s.hotkey.len > 32) return null;
+    if (s.v != 1 or s.hotkey.len == 0 or s.hotkey.len > 32 or s.launches.len > max_launches) return null;
     return s;
 }
 

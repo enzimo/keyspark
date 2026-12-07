@@ -1,4 +1,4 @@
-//! A secret kept in the login Keychain: the Codegraff key Nanolight signs
+//! A secret kept in the login Keychain: the sync server's key Nanolight signs
 //! in with (account.zig). A generic password, by service and account; the
 //! queries are NSDictionaries, which the Security framework takes as the
 //! CFDictionaries they are.
@@ -83,7 +83,12 @@ pub fn set(service: []const u8, account: []const u8, secret: []const u8) bool {
 }
 
 pub fn remove(service: []const u8, account: []const u8) void {
+    _ = removeChecked(service, account);
+}
+
+pub fn removeChecked(service: []const u8, account: []const u8) bool {
     const pool = objc.Pool.push();
     defer pool.pop();
-    _ = SecItemDelete(@ptrCast(query(service, account, &.{}, &.{})));
+    const status = SecItemDelete(@ptrCast(query(service, account, &.{}, &.{})));
+    return status == 0 or status == err_not_found;
 }

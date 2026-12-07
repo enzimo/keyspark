@@ -1,4 +1,4 @@
-//! A secret kept by the system: the Codegraff key Nanolight signs in with
+//! A secret kept by the system: the sync server's key Nanolight signs in with
 //! (account.zig). The login Keychain on the Mac (keychain_mac.zig), the
 //! Credential Manager on Windows; on Linux a file only its owner can read
 //! (`~/.local/share/Nanolight/secret-<service>-<account>`, mode 0600), as
@@ -25,6 +25,14 @@ pub fn set(service: []const u8, account: []const u8, secret: []const u8) bool {
 
 pub fn remove(service: []const u8, account: []const u8) void {
     impl.remove(service, account);
+}
+
+/// Native integrations report a failed Keychain deletion rather than
+/// claiming the credential was removed.
+pub fn removeChecked(service: []const u8, account: []const u8) bool {
+    if (builtin.os.tag == .macos) return impl.removeChecked(service, account);
+    impl.remove(service, account);
+    return true;
 }
 
 const Windows = struct {

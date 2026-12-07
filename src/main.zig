@@ -31,7 +31,9 @@ const single = @import("single.zig");
 const ClickThrough = if (mac) @import("clickthrough.zig").ClickThrough else @import("pc_stubs.zig").ClickThrough;
 const Recorder = if (mac) @import("recorder.zig").Recorder else @import("pc_stubs.zig").Recorder;
 const account = @import("account.zig");
-const rc = @import("raycast_live.zig");
+const app_keys = @import("app_keys.zig");
+const Bound = @import("settings_host.zig").Bound;
+const rc = @import("command_live.zig");
 const Settings = @import("settings.zig").Settings;
 
 const suggest_key = "nanolight.suggest";
@@ -50,6 +52,14 @@ pub fn recordKey(ctx: *anyopaque, on: bool) void {
 
 pub fn loginItem(ctx: *anyopaque, set: ?bool) bool {
     return Live.login(ctx, set);
+}
+
+pub fn bindApp(ctx: *anyopaque, c: shortcut.Choice, name: []const u8, path: []const u8) Bound {
+    return Live.bindApp(@ptrCast(@alignCast(ctx)), c, name, path);
+}
+
+pub fn unbindApp(ctx: *anyopaque, i: usize) void {
+    Live.unbindApp(@ptrCast(@alignCast(ctx)), i);
 }
 /// The version 0.1.6 and before left when they restarted into an update
 /// themselves (nanoui's updater does it now, `autoRestart`).
@@ -81,23 +91,35 @@ pub const Live = struct {
     updater: ?*nanoui.Updater = null,
     tray: ?*nanoui.Tray = null,
     update_label: [64]u8 = undefined,
-    /// Signed in to Codegraff, settings synced between Macs (account.zig).
-    /// Null in headless runs.
+    /// Signed in to a sync server of one's own, settings synced between
+    /// computers (account.zig). Null in headless runs.
     acct: ?account.Account = null,
     account_label: [192]u8 = undefined,
-    /// Raycast extensions: the command running in the panel (raycast_live.zig).
-    ext_ui: @import("raycast_view.zig").Ext = undefined,
-    runner: @import("raycast.zig").Runner = undefined,
+    /// Native integrations: the command running in the panel (command_live.zig).
+    ext_ui: @import("command_view.zig").Ext = undefined,
+    runner: @import("native_commands.zig").Runner = undefined,
     /// Raycast script commands, run by Nanolight itself (script_run.zig).
     scripts: @import("script_run.zig").Runner = undefined,
     env: ?*const std.process.Environ.Map = null,
     /// The next `hide` is skipped: a command just took the panel.
     keep_open: bool = false,
+    /// Keys that open apps (app_keys.zig; the Mac's).
+    app_keys: app_keys.AppKeys = .{},
+    folders: @import("folders.zig").Folders = .{},
+    folder_scan: @import("folder_scan.zig").Scanner = .{},
+    folder_note: []const u8 = "",
+    browse_folders: @import("folders.zig").Folders = .{},
+    browse_scan: @import("folder_scan.zig").Scanner = .{ .depth = 1 },
+    alias_note: []const u8 = "",
+    /// Why the panel's key isn't working ("" when it is), said in the
+    /// panel's footer each time it shows.
+    key_problem: []const u8 = "",
+    key_note: [160]u8 = undefined,
 
     fn host(l: *Live) view.Host {
         const bind = @import("settings_bind.zig");
         bind.box.ctx = l;
-        return .{ .ctx = l, .open = open, .hide = hide, .resize = resize, .suggest = ask, .preview = if (mac) showPage else null, .settings = &bind.box };
+        return .{ .ctx = l, .open = open, .hide = hide, .resize = resize, .suggest = ask, .preview = if (mac) showPage else null, .settings = &bind.box, .browse = if (l.app.flags.hidden) null else rc.browse, .home = if (l.env) |env| env.get("HOME") orelse env.get("USERPROFILE") else null };
     }
 
     fn open(ctx: *anyopaque, target: []const u8) void {
@@ -132,7 +154,9 @@ pub const Live = struct {
         const l: *Live = @ptrCast(@alignCast(ctx));
         const ix = l.s.index;
         var list: std.ArrayList(@import("settings.zig").Launch) = .empty;
-        for (ix.apps.items, ix.launches.items) |a, n| if (n > 0) list.append(arena, .{ .name = a.name, .count = n }) catch break;
+        // Apps only: commands' and scripts' titles are this computer's own
+        // and stay on it.
+        for (ix.apps.items, ix.launches.items, 0..) |a, n, i| if (n > 0 and a.kind == .app and !rc.isCommand(a.path) and ix.findApp(a.name).? == i) list.append(arena, .{ .name = a.name, .count = n }) catch break;
         var at: i64 = 0;
         if (l.kv.get(arena, sync_at_key) catch null) |v| at = std.fmt.parseInt(i64, v, 10) catch 0;
         const name = arena.create([32]u8) catch return .{ .hotkey = "cmd_space", .suggest = l.s.suggest_on, .at = at, .launches = list.items };
@@ -142,19 +166,22 @@ pub const Live = struct {
     /// The account's settings, merged: the key, the suggestions, the counts.
     fn applySynced(ctx: *anyopaque, st: Settings) void {
         const l: *Live = @ptrCast(@alignCast(ctx));
-        var at: [24]u8 = undefined;
-        l.kv.set(sync_at_key, std.fmt.bufPrint(&at, "{d}", .{st.at}) catch "0") catch {};
-        if (shortcut.Choice.parse(st.hotkey)) |c| if (!c.eql(l.choice)) {
-            shortcut.save(l.kv, c);
-            l.useKey(c);
-        };
+        // The record's time is taken only with a key this computer can
+        // use: a Mac's recorded key on a PC leaves the PC's time as it was,
+        // so the PC's own key never claims the Mac's later change.
+        const usable = shortcut.Choice.parse(st.hotkey);
+        if (usable) |c| {
+            var at: [24]u8 = undefined;
+            l.kv.set(sync_at_key, std.fmt.bufPrint(&at, "{d}", .{st.at}) catch "0") catch {};
+            if (!c.eql(l.choice)) l.takeSyncedKey(c);
+        }
         if (st.suggest != l.s.suggest_on) {
             l.s.suggest_on = st.suggest;
             l.kv.set(suggest_key, if (st.suggest) "1" else "0") catch {};
         }
         const ix = l.s.index;
-        for (st.launches) |la| if (ix.find(la.name)) |i| {
-            ix.launches.items[i] = @max(ix.launches.items[i], la.count);
+        for (st.launches) |la| for (ix.apps.items, ix.launches.items) |a, *count| if (a.kind == .app and std.ascii.eqlIgnoreCase(a.name, la.name)) {
+            count.* = @max(count.*, la.count);
         };
         ix.save(l.kv);
         l.s.built = 1;
@@ -162,8 +189,29 @@ pub const Live = struct {
         if (l.window) |w| w.redraw();
     }
 
+    /// The account's key, if it can be had here: while a key is being
+    /// recorded it waits (recording ends with `l.choice` taken), and one
+    /// the system won't give leaves the working key as it was.
+    fn takeSyncedKey(l: *Live, c: shortcut.Choice) void {
+        if (l.app_keys.find(c)) |i| {
+            l.app_keys.remove(i);
+            l.app_keys.save(l.kv, l.app.gpa);
+            l.registerAppKeys();
+        }
+        if (l.recorder.active()) {
+            l.choice = c;
+            shortcut.save(l.kv, c);
+            return;
+        }
+        const before = l.choice;
+        if (l.useKey(c)) return shortcut.save(l.kv, c);
+        _ = l.useKey(before);
+    }
+
     fn accountChanged(ctx: *anyopaque) void {
-        menu(@ptrCast(@alignCast(ctx)));
+        const l: *Live = @ptrCast(@alignCast(ctx));
+        menu(l);
+        if (l.window) |w| if (w.isVisible()) w.redraw();
     }
 
     /// This Mac chose its key or turned suggestions on or off, just now.
@@ -182,12 +230,8 @@ pub const Live = struct {
         }
     }
 
-    fn openTerms(_: *Live, _: *nanoui.menu.Item) void {
-        _ = nanoui.shell.openUrl(account.terms_url);
-    }
-
     fn accountItems(l: *Live) [2]nanoui.menu.MenuItem {
-        return @import("account_menu.zig").items(if (l.acct) |*x| x else null, &l.account_label, .of(l, Live.accountClick), .of(l, Live.openTerms));
+        return @import("account_menu.zig").items(if (l.acct) |*x| x else null, &l.account_label, .of(l, Live.accountClick), .of(l, Live.menuSettings));
     }
 
     /// Google is asked once typing pauses (`suggest.pause_ms`).
@@ -226,7 +270,11 @@ pub const Live = struct {
     fn showPage(ctx: *anyopaque, url: ?[]const u8) void {
         const l: *Live = @ptrCast(@alignCast(ctx));
         const w = l.window orelse return;
-        if (url) |u| l.preview.show(w, u, l.s.last_h) else l.preview.hide();
+        if (mac) {
+            if (url) |u| panel.showPage(&l.preview, w, u, l.s.last_h) else panel.hidePage(&l.preview, w);
+        } else {
+            if (url) |u| l.preview.show(w, u, l.s.last_h) else l.preview.hide();
+        }
     }
 
     /// Escape or ⌘↩ while the page has the keys.
@@ -243,9 +291,14 @@ pub const Live = struct {
         if (l.window) |w| w.redraw();
     }
 
-    pub fn toggleSuggest(l: *Live, item: *nanoui.menu.Item) void {
-        l.s.suggest_on = item.checked;
-        l.kv.set(suggest_key, if (item.checked) "1" else "0") catch {};
+    fn toggleSuggest(l: *Live, item: *nanoui.menu.Item) void {
+        l.setSuggest(item.checked);
+    }
+
+    /// Google's suggestions on or off, from the menu or Settings.
+    pub fn setSuggest(l: *Live, on: bool) void {
+        l.s.suggest_on = on;
+        l.kv.set(suggest_key, if (on) "1" else "0") catch {};
         l.touched();
         // The rows again, with or without them.
         l.s.built = 1;
@@ -296,9 +349,13 @@ pub const Live = struct {
 
     fn updateNow(l: *Live, _: *nanoui.menu.Item) void {
         const u = l.updater orelse return;
-        if (u.ready() != null) {
-            if (u.restart()) l.app.quit();
-        } else u.checkNow();
+        if (u.ready() != null) l.restartForUpdate() else u.checkNow();
+    }
+
+    /// Into the update that is waiting, from the menu or Settings.
+    pub fn restartForUpdate(l: *Live) void {
+        const u = l.updater orelse return;
+        if (u.ready() != null and u.restart()) l.app.quit();
     }
 
     fn updated(ctx: *anyopaque) void {
@@ -313,9 +370,10 @@ pub const Live = struct {
     fn keyChanged(ctx: *anyopaque, w: *nanoui.Window) void {
         const l: *Live = @ptrCast(@alignCast(ctx));
         if (w.isFocused()) return;
+        l.runner.hidden();
         if (l.recorder.active()) record(l, false);
         l.through.stop();
-        l.s.note = "";
+        l.s.note = l.key_problem;
         // The Mac's popover hides itself; elsewhere the panel goes as
         // another window takes the keys.
         if (!mac and w.isVisible()) w.hide();
@@ -328,16 +386,16 @@ pub const Live = struct {
             l.keep_open = false;
             return;
         }
+        l.runner.hidden();
         if (l.window) |w| w.hide();
     }
 
     /// The window (or the Mac's glass under the panel) to its height.
     fn resize(ctx: *anyopaque, h: f32) void {
         const l: *Live = @ptrCast(@alignCast(ctx));
-        l.preview.fit(h);
         // The panel grew or shrank under a still pointer.
         l.through.update();
-        if (l.window) |w| panel.resize(w, h);
+        if (l.window) |w| panel.resize(w, h, &l.preview);
     }
 
     fn toggle(ctx: *anyopaque) void {
@@ -345,14 +403,19 @@ pub const Live = struct {
         const w = l.window orelse return;
         const showing = w.isVisible() and panel.focused(w);
         l.o.pressed(showing);
-        if (showing) return w.hide();
+        if (showing) {
+            l.runner.hidden();
+            return w.hide();
+        }
         // Freed a key in System Settings, quit a launcher: look again.
         if (l.o.active) l.o.refresh();
         panel.place(w);
-        rc.refresh(l);
-        l.s.reveal();
+        rc.reveal(l);
         w.show();
         panel.shown(w);
+        // Apps installed or removed since: looked for once the panel is up,
+        // so the key's answer doesn't wait on the disk.
+        rc.refresh(l);
         l.through.start();
         if (l.acct) |*a| a.maybePull();
         w.redraw();
@@ -362,10 +425,85 @@ pub const Live = struct {
         return .{ .ctx = l, .apply = apply, .fix = fix, .login = login, .done = done };
     }
 
-    fn useKey(l: *Live, choice: shortcut.Choice) void {
+    /// Takes `choice` as the panel's key. False when the system won't
+    /// give it: the panel's footer says why, and how to open it anyway.
+    fn useKey(l: *Live, choice: shortcut.Choice) bool {
         l.choice = choice;
-        hotkey.register(choice, .{ .ctx = l, .func = toggle }) catch |e|
-            std.log.warn("nanolight: {f} can't be registered ({s}); open it from the menu bar", .{ choice, @errorName(e) });
+        hotkey.register(choice, .{ .ctx = l, .func = toggle }) catch |e| {
+            const why: []const u8 = if (hotkey.unavailable()) |text|
+                text
+            else if (mac)
+                std.fmt.bufPrint(&l.key_note, "{f} couldn't be registered: open Nanolight from the menu bar and pick another.", .{choice}) catch "The key couldn't be registered."
+            else
+                std.fmt.bufPrint(&l.key_note, "{f} is taken by another app: run Nanolight again and pick another in Settings.", .{choice}) catch "The key couldn't be registered.";
+            std.log.warn("nanolight: {f} can't be registered ({s}): {s}", .{ choice, @errorName(e), why });
+            l.key_problem = why;
+            l.s.note = why;
+            return false;
+        };
+        if (l.key_problem.len > 0 and l.s.note.ptr == l.key_problem.ptr) l.s.note = "";
+        l.key_problem = "";
+        return true;
+    }
+
+    // ----- keys that open apps (app_keys.zig) -----
+
+    fn registerAppKeys(l: *Live) void {
+        if (comptime !hotkey.has_app_keys) return;
+        var choices: [app_keys.max]shortcut.Choice = undefined;
+        for (l.app_keys.slice(), 0..) |b, i| choices[i] = b.choice;
+        const refused = hotkey.registerApps(choices[0..l.app_keys.n], .{ .ctx = l, .func = appPressed }) catch |e| {
+            std.log.warn("nanolight: the apps' keys can't be registered ({s})", .{@errorName(e)});
+            return;
+        };
+        if (refused > 0) std.log.warn("nanolight: {d} app key(s) refused by the system", .{refused});
+    }
+
+    /// An app's key: the app opens, or comes to the front if it is open
+    /// (LaunchServices does both, and opens a window if it has none).
+    fn appPressed(ctx: *anyopaque, i: usize) void {
+        const l: *Live = @ptrCast(@alignCast(ctx));
+        if (i >= l.app_keys.n) return;
+        const b = &l.app_keys.items[i];
+        l.runner.hidden();
+        if (l.window) |w| if (w.isVisible()) w.hide();
+        if (!apps.launch(l.app.io, b.path())) {
+            std.log.warn("nanolight: {s} couldn't be opened", .{b.path()});
+            return;
+        }
+        // Existing shortcuts can retain Apple's Safari alias even when
+        // discovery now uses the real bundle in the system cryptex.
+        if (l.s.index.findPath(b.path()) orelse l.s.index.findApp(b.name())) |n| l.s.index.opened(n, l.kv);
+        if (l.acct) |*a| a.changed();
+    }
+
+    fn bindApp(l: *Live, c: shortcut.Choice, name: []const u8, path: []const u8) Bound {
+        if (c.eql(l.choice)) return .panel_key;
+        const put = l.app_keys.put(c, name, path);
+        switch (put) {
+            .full => return .full,
+            .invalid => return .refused,
+            .added, .replaced => {},
+        }
+        l.app_keys.save(l.kv, l.app.gpa);
+        l.registerAppKeys();
+        if (comptime hotkey.has_app_keys) {
+            // Registered again just now: was this one given?
+            if (l.app_keys.find(c)) |i| if (!hotkey.appRegistered(i)) {
+                l.app_keys.remove(i);
+                l.app_keys.save(l.kv, l.app.gpa);
+                l.registerAppKeys();
+                return .refused;
+            };
+        }
+        return .ok;
+    }
+
+    fn unbindApp(l: *Live, i: usize) void {
+        l.app_keys.remove(i);
+        l.app_keys.save(l.kv, l.app.gpa);
+        l.registerAppKeys();
+        if (l.window) |w| w.redraw();
     }
 
     /// Settings records a key: until it has one, keys pressed go to it,
@@ -374,12 +512,15 @@ pub const Live = struct {
         const l: *Live = @ptrCast(@alignCast(ctx));
         if (on) {
             hotkey.unregister();
+            hotkey.unregisterApps();
             l.recorder.start(.{ .ctx = l, .func = recorded });
             return;
         }
         l.recorder.stop();
         l.s.settings_ui.recording = false;
-        l.useKey(l.choice);
+        l.s.settings_ui.app_recording = false;
+        _ = l.useKey(l.choice);
+        l.registerAppKeys();
     }
 
     fn recorded(ctx: *anyopaque, r: shortcut.Recorded) void {
@@ -390,9 +531,18 @@ pub const Live = struct {
 
     pub fn apply(ctx: *anyopaque, choice: shortcut.Choice) void {
         const l: *Live = @ptrCast(@alignCast(ctx));
+        const changed = !choice.eql(l.choice);
+        // A key that opened an app opens the panel now.
+        if (l.app_keys.find(choice)) |i| {
+            l.app_keys.remove(i);
+            l.app_keys.save(l.kv, l.app.gpa);
+            l.registerAppKeys();
+        }
         shortcut.save(l.kv, choice);
-        l.useKey(choice);
-        l.touched();
+        _ = l.useKey(choice);
+        // The welcome passed through unchanged isn't a newer choice: it
+        // mustn't outrank another computer's real one (sync's `at`).
+        if (changed) l.touched();
     }
 
     fn fix(ctx: *anyopaque, clash: shortcut.Clash) void {
@@ -433,6 +583,12 @@ pub const Live = struct {
         l.o.start(l.choice);
         if (l.window) |w| if (w.isVisible()) w.hide();
         l.menuShow(item);
+    }
+
+    /// The welcome again, from Settings: in the panel that shows it.
+    pub fn startWelcome(l: *Live) void {
+        l.o.start(l.choice);
+        if (l.window) |w| if (w.isVisible()) w.redraw();
     }
 
     /// The menu opens the panel straight into Settings.
@@ -513,11 +669,17 @@ pub fn main(init: std.process.Init) !void {
     defer index.deinit();
     apps.scanSystem(&index, init.io, init.environ_map);
     const kv = nanoui.kv.standard();
+    var book: @import("abbreviations.zig").Book = .{ .gpa = init.gpa, .kv = kv };
+    defer book.deinit();
+    book.load();
     index.load(kv);
     var o: Onboard = .{};
-    var s: Nanolight = .{ .index = &index, .kv = kv, .onboard = &o };
+    var s: Nanolight = .{ .index = &index, .kv = kv, .onboard = &o, .book = &book };
     defer s.query.deinit();
-    var live: Live = .{ .app = app, .s = &s, .o = &o, .kv = kv, .choice = shortcut.load(kv, init.gpa) };
+    defer s.settings_ui.server.deinit();
+    defer s.settings_ui.alias_query.deinit();
+    var live: Live = .{ .app = app, .s = &s, .o = &o, .kv = kv, .choice = shortcut.load(kv, init.gpa), .env = init.environ_map };
+    live.folders.load(kv, init.gpa, init.environ_map.get("HOME"));
     s.host = live.host();
     // Google's completions are on unless turned off in Settings.
     if (kv.get(init.gpa, suggest_key) catch null) |v| {
@@ -541,7 +703,7 @@ pub fn main(init: std.process.Init) !void {
     panel.adjust(&options, app.flags.hidden, s.height());
     live.window = try app.newWindow(options);
     if (app.flags.hidden) return app.run();
-    // Raycast extensions' commands among the apps (never in headless runs:
+    // Compiled-in commands among the apps (never in headless runs:
     // they're this machine's).
     rc.init(&live, init.environ_map);
     defer rc.deinit(&live);
@@ -549,10 +711,13 @@ pub fn main(init: std.process.Init) !void {
     // The newest launch is the one that stays; it hears `--toggle` (single.zig).
     if (single.claim(.{ .ctx = &live, .func = Live.command }) > 0) std.log.info("nanolight: asked an older copy to quit", .{});
     panel.setup(app, live.window.?, &s, if (o.active) o.height() else s.height());
-    live.useKey(live.choice);
+    _ = live.useKey(live.choice);
+    live.app_keys.load(kv, init.gpa);
+    live.registerAppKeys();
     live.through = .{ .window = live.window, .height = &s.last_h };
     live.preview.watch(.{ .ctx = &live, .func = Live.pageKey });
     o.hooks = live.hooks();
+    o.unavailable = hotkey.unavailable();
     // The first run: the welcome, in the panel.
     if (!shortcut.onboarded(kv)) o.start(live.choice);
     if (mac) live.tray = try app.newTray(.{ .symbol = "magnifyingglass", .tooltip = "Nanolight" });
@@ -578,7 +743,7 @@ pub fn main(init: std.process.Init) !void {
         // 10 s, unseen, and comes back as it was (update_pc.zig off the Mac).
         u.autoRestart(app, .{ .idle_ms = 10 * 1000 });
     };
-    // Signed in before: synced now. Signing in is from the menu.
+    // Signed in before: synced now. Connecting is from Settings.
     live.acct = .{ .gpa = init.gpa, .kv = kv, .hooks = live.accountHooks() };
     live.acct.?.load();
     live.menu();
