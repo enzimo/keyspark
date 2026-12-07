@@ -119,7 +119,13 @@ pub const Live = struct {
     fn host(l: *Live) view.Host {
         const bind = @import("settings_bind.zig");
         bind.box.ctx = l;
-        return .{ .ctx = l, .open = open, .hide = hide, .resize = resize, .suggest = ask, .preview = if (mac) showPage else null, .settings = &bind.box, .browse = if (l.app.flags.hidden) null else rc.browse, .home = if (l.env) |env| env.get("HOME") orelse env.get("USERPROFILE") else null };
+        return .{ .ctx = l, .open = open, .hide = hide, .resize = resize, .suggest = ask, .preview = if (mac) showPage else null, .settings = &bind.box, .browse = if (l.app.flags.hidden) null else rc.browse, .home = if (l.env) |env| env.get("HOME") orelse env.get("USERPROFILE") else null, .system = systemCommand };
+    }
+
+    /// A system command's row (system_actions.zig does it).
+    fn systemCommand(ctx: *anyopaque, id: @import("system_commands.zig").Id) void {
+        const l: *Live = @ptrCast(@alignCast(ctx));
+        @import("system_actions.zig").run(l.app.io, id);
     }
 
     fn open(ctx: *anyopaque, target: []const u8) void {
@@ -706,6 +712,7 @@ pub fn main(init: std.process.Init) !void {
         defer init.gpa.free(v);
         s.searches_out = std.mem.eql(u8, v, "1");
     }
+    @import("system_commands.zig").load(kv, init.gpa);
     s.reveal();
     // The rows first, so a snapshot is as tall as the panel.
     s.rebuild();

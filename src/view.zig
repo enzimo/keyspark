@@ -17,6 +17,8 @@ const search_mod = @import("search.zig");
 const navigation = @import("navigation.zig");
 const abbreviations = @import("abbreviations.zig");
 const carry = @import("carry.zig");
+const system = @import("system_commands.zig");
+const system_view = @import("system_view.zig");
 
 /// What the panel asks of whatever shows it (the window, or the film).
 pub const Host = struct {
@@ -38,6 +40,8 @@ pub const Host = struct {
     /// Requests just this folder's immediate contents; null cancels it.
     browse: ?*const fn (ctx: *anyopaque, path: ?[]const u8) void = null,
     home: ?[]const u8 = null,
+    /// Does a command of the computer's own (system_actions.zig).
+    system: ?*const fn (ctx: *anyopaque, id: system.Id) void = null,
 };
 
 pub const width: f32 = 680;
@@ -136,6 +140,8 @@ pub const Nanolight = struct {
     base_for: u64 = 0,
     /// The answer Tab put in the field, as it was put: not asked of Google.
     carried: u64 = 0,
+    /// "Restart?", asked in the panel in place of the rows (system_view.zig).
+    confirm: system_view.Confirm = .{},
 
     /// A recalled panel always opens at the main launcher.
     pub fn reveal(s: *Nanolight) void {
@@ -143,6 +149,7 @@ pub const Nanolight = struct {
         s.back();
         s.leaveFolder();
         s.settings_ui.hide();
+        s.confirm.id = null;
         s.query.clear();
         s.web = .{};
         s.accepted = .{};
@@ -164,6 +171,7 @@ pub const Nanolight = struct {
     pub fn height(s: *const Nanolight) f32 {
         if (s.settings_ui.open) return settings_view.height;
         if (s.ext) |e| if (e.open) return e.height();
+        if (s.confirm.id != null) return system_view.height;
         if (s.previewing) return max_height;
         var h: f32 = header_h + footer_h + 1;
         if (s.res.n == 0) return h + if (s.nav.active) @as(f32, row_h) else 0;
@@ -211,6 +219,7 @@ pub const Nanolight = struct {
         if (s.settings_ui.open) return s.settings_ui.inPanel(c, s, p);
         // A native integration or user script command, while it runs.
         if (s.ext) |e| if (e.open) return e.panel(c, s, p);
+        if (s.confirm.id) |id| return system_view.panel(c, s, p, id);
 
         s.keys(c);
         const submitted = s.header(c, p);
@@ -775,6 +784,10 @@ pub const Nanolight = struct {
                 ui.text(c, "Nanolight Settings", .{ .size = 13.5, .weight = .medium, .color = p.text });
                 ui.text(c, "Shortcut, sync, updates", .{ .size = 12, .color = p.sub.alpha(0.8) });
             },
+            .system => {
+                ui.richText(c, system.all[r.app].name, s.highlight(i, r, p), .{ .size = 13.5, .weight = .medium, .color = p.text.alpha(0.82) });
+                ui.text(c, "System", .{ .size = 12, .color = p.sub.alpha(0.8) });
+            },
             .suggest => {
                 const w = s.web.get(r.web);
                 ui.richText(c, w, s.added(i, w, p), .{ .size = 13.5, .color = p.text.alpha(0.72), .truncate = .ellipsis });
@@ -795,7 +808,11 @@ pub const Nanolight = struct {
         }
         ui.spacer(c);
         if (i == s.sel) {
-            ui.text(c, if (r.kind == .app or r.kind == .settings) "Open" else "Go", .{ .size = 12, .weight = .medium, .color = p.sub });
+            ui.text(c, switch (r.kind) {
+                .app, .settings => "Open",
+                .system => "Run",
+                else => "Go",
+            }, .{ .size = 12, .weight = .medium, .color = p.sub });
             ui.kbd(c, "↩");
         } else if (i < 9) ui.textf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.5), .tabular = true }, "{s}{d}", .{ results.mod, i + 1 });
     }
@@ -821,6 +838,7 @@ pub const Nanolight = struct {
             ui.text(c, "𝕏", .{ .size = 15, .weight = .bold, .color = p.text });
             return;
         }
+        if (r.kind == .system) return ui.icon(c, system.all[r.app].icon, .{ .size = 13, .weight = .medium, .color = p.text });
         ui.icon(c, switch (r.kind) {
             .calc => "plus.forwardslash.minus",
             .ask_grok => "sparkles",
@@ -948,6 +966,7 @@ pub const Nanolight = struct {
             .ask_grok, .search_x => s.go(results.url(&s.url_buf, r.kind, s.query.text())),
             .search_web => s.search(s.query.text(), !s.searches_out),
             .settings => s.openSettings(),
+            .system => system_view.activate(s, system.all[r.app].id),
             .suggest => {
                 // Its words fill the field, as a search box's would.
                 s.query.set(s.web.get(r.web));

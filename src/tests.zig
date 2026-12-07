@@ -16,6 +16,8 @@ test {
     _ = @import("carry.zig");
     _ = @import("tests_units.zig");
     _ = @import("tests_carry.zig");
+    _ = @import("system_commands.zig");
+    _ = @import("tests_system.zig");
     _ = @import("results.zig");
     _ = @import("suggest.zig");
     _ = @import("promo_camera.zig");
