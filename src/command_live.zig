@@ -56,7 +56,9 @@ fn browseChanged(ctx: *anyopaque) void {
 }
 
 fn folderChanged(ctx: *anyopaque) void {
-    refresh(ctx);
+    const l = live(ctx);
+    const env = l.env orelse return;
+    if (reload(l, env, true)) redraw(l);
 }
 
 fn footer(ctx: *anyopaque, text: []const u8) void {
@@ -162,27 +164,53 @@ fn redraw(ctx: *anyopaque) void {
 pub fn rescan(ctx: *anyopaque) void {
     const l = live(ctx);
     const env = l.env orelse return;
-    var fresh: apps.Index = .init(l.app.gpa);
-    fill(l, &fresh, env);
-    l.s.reindex(fresh);
+    _ = reload(l, env, true);
     redraw(l);
 }
 
-/// As the panel opens: an app installed or removed since Nanolight started
-/// is found (#15; after omerdikyol's #4). A look at a few folders; when it
-/// finds what the index has, the index stays, its icons with it.
+/// The apps and commands found the first time (main.zig), into the empty
+/// index.
+pub fn load(l: *Live) void {
+    const env = l.env orelse return;
+    fill(l, l.s.index, env, null);
+}
+
+/// As the panel opens: an app installed or removed since launch is found
+/// (#15). First checks the mtime/size/inode stamps of directories and files
+/// read by the last scan (`Index.stale`): when unchanged, skips the app
+/// rescan while still letting throttled background folder discovery check.
 pub fn refresh(ctx: *anyopaque) void {
     const l = live(ctx);
     const env = l.env orelse return;
-    var fresh: apps.Index = .init(l.app.gpa);
-    fill(l, &fresh, env);
-    if (l.s.index.same(&fresh)) return fresh.deinit();
-    l.s.reindex(fresh);
-    redraw(l);
+    l.folder_scan.refresh();
+    if (!l.s.index.stale(l.app.io)) return;
+    if (reload(l, env, true)) redraw(l);
 }
 
-fn fill(l: *Live, ix: *apps.Index, env: *const std.process.Environ.Map) void {
-    apps.scanSystem(ix, l.app.io, env);
+/// Once the panel is away, every few minutes (`Index.due`): a full scan,
+/// for changes that directory mtimes cannot tell.
+pub fn recheck(l: *Live) void {
+    const env = l.env orelse return;
+    if (!l.s.index.due(l.app.io)) return;
+    if (reload(l, env, false)) redraw(l);
+}
+
+fn reload(l: *Live, env: *const std.process.Environ.Map, reuse: bool) bool {
+    const ix = l.s.index;
+    var fresh: apps.Index = .init(l.app.gpa);
+    fill(l, &fresh, env, if (reuse) ix else null);
+    if (ix.same(&fresh)) {
+        ix.took(&fresh);
+        fresh.deinit();
+        return false;
+    }
+    fresh.keepIcons(ix);
+    l.s.reindex(fresh);
+    return true;
+}
+
+fn fill(l: *Live, ix: *apps.Index, env: *const std.process.Environ.Map, prior: ?*const apps.Index) void {
+    apps.collect(ix, l.app.io, env, prior);
     l.folder_scan.append(ix);
     l.folder_scan.refresh();
     native.scan(ix, l.kv);

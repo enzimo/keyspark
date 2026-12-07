@@ -25,7 +25,7 @@ const Job = struct {
 
     fn run(j: *Job) void {
         j.work();
-        nanoui.App.onMain(j.delivery, delivered);
+        _ = nanoui.App.onMain(j.delivery, delivered);
     }
 
     fn work(j: *Job) void {

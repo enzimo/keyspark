@@ -105,6 +105,7 @@ pub fn scan(ix: *Index, gpa: std.mem.Allocator) void {
 }
 
 fn scanDir(ix: *Index, gpa: std.mem.Allocator, path: []const u8, depth: u8) void {
+    ix.saw(io(), path);
     var d = std.Io.Dir.cwd().openDir(io(), path, .{ .iterate = true }) catch return;
     defer d.close(io());
     var it = d.iterate();
@@ -120,6 +121,7 @@ fn scanDir(ix: *Index, gpa: std.mem.Allocator, path: []const u8, depth: u8) void
         }
         // The header is in the first lines: the file's first 8 KB.
         var buf: [8192]u8 = undefined;
+        ix.saw(io(), full);
         const head = d.readFile(io(), e.name, &buf) catch continue;
         const m = parse(a, head) orelse continue;
         const row = std.fmt.allocPrint(a, "{s}{s}", .{ prefix, full }) catch continue;

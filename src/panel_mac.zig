@@ -141,7 +141,12 @@ pub fn shown(w: *nanoui.Window) void {
     defer pool.pop();
     const cls = objc.class("NSAnimationContext");
     objc.msg(void, cls, "beginGrouping", .{});
-    objc.msg(void, objc.msg(objc.Object, cls, "currentContext", .{}), "setDuration:", .{fade_s});
+    const anim = objc.msg(objc.Object, cls, "currentContext", .{});
+    objc.msg(void, anim, "setDuration:", .{fade_s});
+    // The token's curve, as nanoui draws it off the Mac.
+    const k = fade.curve.bezier;
+    const curve = objc.msg(objc.Object, objc.class("CAMediaTimingFunction"), "functionWithControlPoints::::", .{ k[0], k[1], k[2], k[3] });
+    objc.msg(void, anim, "setTimingFunction:", .{curve});
     objc.msg(void, objc.msg(objc.Object, w.nswindow, "animator", .{}), "setAlphaValue:", .{@as(f64, 1)});
     objc.msg(void, cls, "endGrouping", .{});
     // Whole once the fade is over, whatever became of it: a launcher
@@ -154,7 +159,11 @@ pub fn shown(w: *nanoui.Window) void {
     }.f);
 }
 
-const fade_s: f64 = 0.12;
+/// The panel's showing (motions.panel_show). Kept under Reduce Motion: it
+/// is a dissolve, not a movement, and it hides the frame left from the
+/// last showing while the new one draws (issue #9).
+const fade = @import("motions.zig").panel_show;
+const fade_s: f64 = fade.total();
 
 /// Puts the system's vibrancy under the panel (NSVisualEffectView, as
 /// launchers use), `height` tall, the shadow's margin in. Not

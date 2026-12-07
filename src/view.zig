@@ -66,9 +66,10 @@ pub const max_height: f32 = header_h + footer_h + 2 + list_pad * 2 + results.max
 pub fn webArea(h: f32) struct { y: f32, h: f32 } {
     return .{ .y = header_h + 1, .h = @max(0, h - header_h - footer_h - 2) };
 }
-/// Opening and growing: snappy, a touch under critical damping.
-pub const spring: motion.Spring = .{ .stiffness = 320, .damping = 32 };
+/// The film's and the promo's spring (motions.zig names every motion).
+pub const spring = motions.film_spring;
 const slide: motion.Spring = .{ .stiffness = 700, .damping = 52 };
+const motions = @import("motions.zig");
 
 pub const Palette = @import("palette.zig").Palette;
 pub const palette = @import("palette.zig").palette;
@@ -168,8 +169,8 @@ pub const Nanolight = struct {
     /// The window's view: the panel, `margin` in from the window's edges.
     pub fn view(s: *Nanolight, c: *ui.Context) void {
         ui.key(c, c.print("panel-{d}", .{s.shown}));
-        const entrance: motion.Target = .{ .opacity = 0, .y = -6, .scale = 0.985 };
-        const f = motion.frame(c, .{ .initial = if (s.window_fades) null else entrance, .transition = .{ .spring = spring } });
+        // On the Mac the window fades in instead (panel_mac.zig, issue #9).
+        const f = if (s.window_fades) motion.Frame{} else motions.enter(c, motions.panel_show, motions.panel_from);
         const root = ui.div(c).wFull().p(s.margin).motion(f);
         defer root.end();
         s.panel(c);
@@ -574,6 +575,8 @@ pub const Nanolight = struct {
         const h = std.hash.Wyhash.hash(0, q);
         if (h == s.built) return;
         s.built = h;
+        // "Copied" was the last answer's: new words end it at once.
+        s.copied_at = -10;
         if (s.accepted.text_len > 0 and !std.ascii.eqlIgnoreCase(s.accepted.text_buf[0..s.accepted.text_len], q)) s.accepted.text_len = 0;
         s.route();
         s.built = h;
@@ -597,7 +600,8 @@ pub const Nanolight = struct {
             return;
         }
         var sug: [results.max_apps]u32 = undefined;
-        const ns = ix.suggestions(&sug);
+        // Only an empty query lists them (results.zig): not worked out per key.
+        const ns = if (std.mem.trim(u8, s.query.text(), " ").len == 0) ix.suggestions(&sug) else 0;
         var web: [suggest.max_rows][]const u8 = undefined;
         s.res.buildWith(s.query.text(), ix.names.items, ix.launches.items, sug[0..ns], s.web.slices(&web), ranking.options());
         s.res.mixed = false;
@@ -744,7 +748,8 @@ pub const Nanolight = struct {
     }
 
     fn calcCard(s: *Nanolight, c: *ui.Context, p: Palette) void {
-        @import("calc_card.zig").draw(c, p, s.query.text(), s.res.answer, s.res.hex, c.time - s.copied_at < 1.4);
+        const copied = motions.notice(c, s.copied_at, motions.copied_hold, motions.notice_fade);
+        @import("calc_card.zig").draw(c, p, s.query.text(), s.res.answer, s.res.hex, copied);
     }
 
     /// The row's picture: the app's icon, or a symbol on a quiet tile.
@@ -816,8 +821,9 @@ pub const Nanolight = struct {
         }
         {
             ui.key(c, "settings-gear");
-            const g = ui.div(c).size(26, 26).rounded(7).center().control().hover(p.sel);
+            const g = ui.div(c).size(26, 26).rounded(7).center().control();
             defer g.end();
+            _ = g.bg(motion.hoverBlend(c, "gear", g.hovered(), p.sel.alpha(0), p.sel));
             if (g.clicked()) s.openSettings();
             ui.icon(c, "gearshape", .{ .size = 13, .weight = .medium, .color = p.sub });
             ui.text(c, "Settings", .{ .size = 1, .color = p.sub.alpha(0) });

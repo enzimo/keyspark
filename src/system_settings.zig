@@ -22,6 +22,7 @@ pub fn scan(ix: *apps.Index, io: std.Io, home: ?[]const u8) void {
 }
 
 fn scanDir(ix: *apps.Index, io: std.Io, path: []const u8, extension: bool) void {
+    ix.saw(io, path);
     var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true, .follow_symlinks = false }) catch return;
     defer dir.close(io);
     var it = dir.iterate();

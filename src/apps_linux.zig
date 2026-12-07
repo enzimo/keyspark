@@ -44,6 +44,7 @@ pub fn scan(ix: *Index, io: std.Io) void {
 }
 
 fn scanDir(ix: *Index, io: std.Io, path: []const u8, depth: u8) void {
+    ix.saw(io, path);
     var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return;
     defer dir.close(io);
     var it = dir.iterate();
@@ -51,11 +52,14 @@ fn scanDir(ix: *Index, io: std.Io, path: []const u8, depth: u8) void {
     while (it.next(io) catch null) |e| {
         const full = std.fmt.bufPrint(&buf, "{s}/{s}", .{ path, e.name }) catch continue;
         if (std.mem.endsWith(u8, e.name, ".desktop")) {
+            ix.saw(io, full);
             var text: [16 * 1024]u8 = undefined;
             const bytes = dir.readFile(io, e.name, &text) catch continue;
             const entry = parse(bytes);
             if (!entry.shown()) continue;
+            const n = ix.apps.items.len;
             ix.addIn(entry.name, full, "Application") catch return;
+            if (ix.apps.items.len > n) ix.apps.items[n].inode = e.inode;
         } else if (depth > 0 and e.kind == .directory) {
             var sub: [1024]u8 = undefined;
             @memcpy(sub[0..full.len], full);

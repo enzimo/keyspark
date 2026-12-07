@@ -68,24 +68,105 @@ fn indexOfFold(hay: []const u8, needle: []const u8, from: usize) ?usize {
 /// The match of `query` in `name`, or null when its letters aren't all
 /// there in order. Spaces in the query are ignored past its first word.
 pub fn score(query_in: []const u8, name: []const u8) ?Match {
-    const query = std.mem.trim(u8, query_in, " ");
-    if (query.len == 0 or name.len == 0) return null;
-    if (text.hasNonAscii(query) or text.hasNonAscii(name)) return scoreUnicode(query, name);
-    return scoreAscii(query, name);
+    return scoreQuery(.init(query_in), name);
 }
 
-fn scoreAscii(query: []const u8, name: []const u8) ?Match {
+/// A query made ready once for a whole ranking (trimmed, checked for
+/// non-ASCII) instead of once per name. `scoreQuery(.init(q), name)` is
+/// `score(q, name)`.
+pub const Query = struct {
+    text: []const u8,
+    ascii: bool,
+    /// Its bytes but spaces.
+    letters: i32 = 0,
+
+    pub fn init(query_in: []const u8) Query {
+        const q = std.mem.trim(u8, query_in, " ");
+        var letters: i32 = 0;
+        for (q) |ch| letters += @intFromBool(ch != ' ');
+        return .{ .text = q, .ascii = !text.hasNonAscii(q), .letters = letters };
+    }
+
+    /// The most `scoreQuery(q, name)` could be, from the name's length and
+    /// first byte alone (no tier reads further).
+    pub fn best(q: Query, name: []const u8) ?i32 {
+        if (q.text.len == 0 or name.len == 0) return null;
+        const slack: i32 = @intCast(@min(name.len -| q.text.len, 60));
+        const rest = @max(799 - slack, 300 + 20 * q.letters);
+        if (lower(name[0]) != lower(q.text[0])) return rest;
+        return @max(rest, if (name.len == q.text.len) 1000 else 900 - slack);
+    }
+};
+
+/// The bytes a name has, case-folded: one pass over it rules out the
+/// names a query has a letter missing from, before any tier looks.
+const Bytes = struct {
+    bits: [4]u64 = @splat(0),
+
+    fn of(name: []const u8) Bytes {
+        var b: Bytes = .{};
+        for (name) |ch| b.put(ch);
+        return b;
+    }
+
+    fn put(b: *Bytes, ch: u8) void {
+        const c = lower(ch);
+        b.bits[c >> 6] |= @as(u64, 1) << @intCast(c & 63);
+    }
+
+    fn has(b: *const Bytes, ch: u8) bool {
+        const c = lower(ch);
+        return b.bits[c >> 6] & (@as(u64, 1) << @intCast(c & 63)) != 0;
+    }
+
+    /// The query's bytes the name lacks: all of them, and the ones that
+    /// aren't spaces (which a subsequence skips).
+    fn missing(b: *const Bytes, query: []const u8) struct { all: usize, letters: usize } {
+        var all: usize = 0;
+        var letters: usize = 0;
+        for (query) |ch| if (!b.has(ch)) {
+            all += 1;
+            if (ch != ' ') letters += 1;
+        };
+        return .{ .all = all, .letters = letters };
+    }
+};
+
+pub fn scoreQuery(q: Query, name: []const u8) ?Match {
+    if (q.text.len == 0 or name.len == 0) return null;
+    var has: Bytes = .{};
+    var ascii = q.ascii;
+    for (name) |ch| {
+        has.put(ch);
+        if (ch >= 0x80) ascii = false;
+    }
+    if (!ascii) {
+        // Every tier needs each of the query's code points (spaces aside)
+        // in the name, byte for byte but for ASCII case.
+        if (has.missing(q.text).letters > 0) return null;
+        return scoreUnicode(q.text, name);
+    }
+    return scoreAsciiIn(q.text, name, &has);
+}
+
+fn scoreAsciiIn(query: []const u8, name: []const u8, has: *const Bytes) ?Match {
+    const miss = has.missing(query);
+    // A letter the name lacks: no tier but a typo can match, and only if
+    // there are few enough of them (each costs the typo an edit).
+    if (miss.letters > 0) return if (miss.all > allowed(query.len)) null else typo(query, name);
     const slack: i32 = @intCast(@min(name.len -| query.len, 60));
     if (query.len == name.len and startsWithFold(name, query)) return .run(1000, 0, name.len);
     if (startsWithFold(name, query)) return .run(900 - slack, 0, query.len);
     // A word's start: "code" in Visual Studio Code.
+    var first: ?usize = null;
     var at: usize = 0;
     while (indexOfFold(name, query, at)) |i| : (at = i + 1) {
+        if (first == null) first = i;
         if (wordStart(name, i)) return .run(800 - slack - @as(i32, @intCast(@min(i, 60))), i, query.len);
     }
     if (initials(query, name)) |m| return m;
-    if (indexOfFold(name, query, 0)) |i| return .run(600 - slack - @as(i32, @intCast(@min(i, 60))), i, query.len);
-    return subsequence(query, name) orelse typo(query, name);
+    if (first) |i| return .run(600 - slack - @as(i32, @intCast(@min(i, 60))), i, query.len);
+    return subsequence(query, name) orelse if (miss.all > allowed(query.len)) null else typo(query, name);
 }
 
 fn cpWordStart(name: []const u8, byte_i: usize) bool {
@@ -207,16 +288,16 @@ const Table = [max_q + 1][max_n + 1]u8;
 fn typo(query: []const u8, name: []const u8) ?Match {
     const most = allowed(query.len);
     if (most == 0 or query.len > max_q) return null;
-    var t: Table = undefined;
     var best: ?struct { errs: u8, start: usize, end: usize } = null;
     for (0..name.len) |s| {
         if (!wordStart(name, s)) continue;
         const word = name[s..@min(name.len, s + max_n)];
-        const r = dist(&t, query, word);
+        const r = near(query, word, most);
         if (r.errs <= most and (best == null or r.errs < best.?.errs)) best = .{ .errs = r.errs, .start = s, .end = r.end };
     }
     const b = best orelse return null;
     // The bytes that line up with the query's, for the row's highlight.
+    var t: Table = undefined;
     const word = name[b.start..@min(name.len, b.start + max_n)];
     _ = dist(&t, query, word);
     var back: [max_hits]u8 = undefined;
@@ -273,6 +354,40 @@ fn dist(t: *Table, q: []const u8, word: []const u8) struct { errs: u8, end: usiz
     var end: usize = 0;
     for (0..word.len + 1) |j| if (t[q.len][j] < errs) {
         errs = t[q.len][j];
+        end = j;
+    };
+    return .{ .errs = errs, .end = end };
+}
+
+/// `dist`'s answer when it is at most `most`, without its whole table:
+/// only a band of `2 * most + 1` cells per row is filled.
+fn near(q: []const u8, word: []const u8, most: u8) struct { errs: u8, end: usize } {
+    const cap = most + 1;
+    if (q.len <= most or word.len + most < q.len) return .{ .errs = cap, .end = 0 };
+    var rows: [3][max_n + 1]u8 = undefined;
+    for (0..@min(word.len, cap) + 1) |j| rows[0][j] = @intCast(j);
+    for (1..q.len + 1) |i| {
+        const r = &rows[i % 3];
+        const up = &rows[(i + 2) % 3];
+        const up2 = &rows[(i + 1) % 3];
+        const lo = @max(1, i -| most);
+        const hi = @min(word.len, i + most);
+        r[0] = @intCast(@min(i, cap));
+        if (lo > 1) r[lo - 1] = cap;
+        if (hi < word.len) r[hi + 1] = cap;
+        var j = lo;
+        while (j <= hi) : (j += 1) {
+            const same = lower(q[i - 1]) == lower(word[j - 1]);
+            var v = @min(up[j] + 1, r[j - 1] + 1, up[j - 1] + @intFromBool(!same));
+            if (i > 1 and j > 1 and swapped(q, word, i, j)) v = @min(v, up2[j - 2] + 1);
+            r[j] = @min(v, cap);
+        }
+    }
+    const last = &rows[q.len % 3];
+    var errs: u8 = cap;
+    var end: usize = 0;
+    for (q.len - most..@min(word.len, q.len + most) + 1) |j| if (last[j] < errs) {
+        errs = last[j];
         end = j;
     };
     return .{ .errs = errs, .end = end };
@@ -360,11 +475,12 @@ pub fn rank(query: []const u8, names: []const []const u8, boost: []const u16, ou
 
 pub fn rankWith(query: []const u8, names: []const []const u8, boost: []const u16, out: []Ranked, opts: Options) usize {
     if (out.len == 0) return 0;
+    const q: Query = .init(query);
     var n: usize = 0;
     for (names, 0..) |name, i| {
         if (opts.filter) |f| if (!f(opts.ctx.?, i)) continue;
         const preference = if (opts.preference) |f| f(opts.ctx.?, i) else Preference{};
-        var best = score(query, name);
+        var best = scoreQuery(q, name);
         if (opts.alternative) |f| if (f(opts.ctx.?, query, i)) |alt| {
             if (best == null or alt.score > best.?.score) best = alt;
         };

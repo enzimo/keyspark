@@ -10,6 +10,7 @@ test {
     _ = @import("tests_native.zig");
     _ = @import("extension_clipboard.zig");
     _ = @import("search.zig");
+    _ = @import("motions.zig");
     _ = @import("calc.zig");
     _ = @import("results.zig");
     _ = @import("suggest.zig");

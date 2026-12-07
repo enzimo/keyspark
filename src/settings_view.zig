@@ -18,6 +18,7 @@ const abbreviations = @import("abbreviations.zig");
 const apps = @import("apps.zig");
 const host_mod = @import("settings_host.zig");
 const SettingsHost = host_mod.SettingsHost;
+const motions = @import("motions.zig");
 const Choice = shortcut.Choice;
 const Palette = panel.Palette;
 const mac = @import("builtin").os.tag == .macos;
@@ -357,12 +358,13 @@ pub const Settings = struct {
     /// and this row already does.
     fn mark(c: *ui.Context, p: Palette, on: bool) void {
         const ok = c.theme.success;
-        const d = ui.div(c).row().w(40).h(24).px(2).itemsCenter().roundedFull().bg(if (on) ok else p.tile);
+        // The knob glides across and the track tints with it (motions.toggle);
+        // drawn where it is, at once, as Settings opens.
+        const t = motions.amount(c, "knob", on, motions.toggle);
+        const d = ui.div(c).row().w(40).h(24).px(2).itemsCenter().roundedFull().bg(ui.motion.effects.mix(p.tile, ok, t));
         defer d.end();
         // On: the knob at the right, as the system's switches have it.
-        if (on) ui.spacer(c);
-        ui.div(c).size(20, 20).roundedFull().bg(ui.Color.white).end();
-        if (!on) ui.spacer(c);
+        ui.div(c).size(20, 20).roundedFull().bg(ui.Color.white).offset(16 * t, 0).end();
     }
 
     fn flip(s: *Settings, n: *panel.Nanolight, kind: RowKind) void {

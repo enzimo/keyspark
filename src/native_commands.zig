@@ -57,7 +57,7 @@ const Job = struct {
             break :blk .{};
         };
         if (j.input.provider == .bitwarden) for (j.input.fields) |field| std.crypto.secureZero(u8, @constCast(field));
-        nanoui.App.onMain(j, delivered);
+        _ = nanoui.App.onMain(j, delivered);
     }
     fn destroy(j: *Job) void {
         j.arena.deinit();
