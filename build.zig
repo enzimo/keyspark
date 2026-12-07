@@ -1,9 +1,9 @@
-//! Nanolight: a launcher for the Mac (⌘Space), Windows and Linux (Alt
+//! Keyspark: a launcher for the Mac (⌘Space), Windows and Linux (Alt
 //! Space), drawn by nanoui. Any target builds from any machine
 //! (`-Dtarget=x86_64-windows-gnu`, `-Dtarget=x86_64-linux-gnu`).
 //!
 //!   zig build run            build and open it
-//!   zig build app            zig-out/Nanolight.app, for /Applications
+//!   zig build app            zig-out/Keyspark.app, for /Applications
 //!   zig build test           its search, math, suggestions and panel
 //!   zig build film           the walkthrough's renderer (tools/film.sh)
 //!   zig build promo          the promo's renderer (tools/promo.sh)
@@ -17,12 +17,12 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const os = target.result.os.tag;
     const nanoui = b.dependency("nanoui", .{ .target = target, .optimize = optimize }).module("nanoui");
-    const version = b.option([]const u8, "version", "Nanolight's version, as the app shows it (release builds)") orelse "0.1.0";
+    const version = b.option([]const u8, "version", "Keyspark's version, as the app shows it (release builds)") orelse "0.3.0";
     // The version, for `--version` and the updater off the Mac (no bundle there).
     const opts = b.addOptions();
     opts.addOption([]const u8, "version", version);
 
-    const exe = b.addExecutable(.{ .name = "nanolight", .root_module = b.createModule(.{
+    const exe = b.addExecutable(.{ .name = "keyspark", .root_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
         .optimize = optimize,
@@ -55,13 +55,13 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
     const run = b.addRunArtifact(exe);
     run.addPassthruArgs();
-    b.step("run", "Run Nanolight (⌘Space)").dependOn(&run.step);
+    b.step("run", "Run Keyspark (⌘Space)").dependOn(&run.step);
 
-    // zig-out/Nanolight.app: the program with its icon, for /Applications.
+    // zig-out/Keyspark.app: the program with its icon, for /Applications.
     if (os == .macos) {
-        const app = b.addInstallDirectory(.{ .source_dir = bundle(b, exe, version), .install_dir = .prefix, .install_subdir = "Nanolight.app" });
+        const app = b.addInstallDirectory(.{ .source_dir = bundle(b, exe, version), .install_dir = .prefix, .install_subdir = "Keyspark.app" });
         b.getInstallStep().dependOn(&app.step);
-        b.step("app", "Build zig-out/Nanolight.app").dependOn(&app.step);
+        b.step("app", "Build zig-out/Keyspark.app").dependOn(&app.step);
     }
 
     const tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -76,35 +76,35 @@ pub fn build(b: *std.Build) void {
         tests.root_module.linkSystemLibrary("sqlite3", .{});
     }
     if (os == .windows) for ([_][]const u8{ "user32", "gdi32", "shell32", "advapi32", "dwmapi", "ole32" }) |lib| tests.root_module.linkSystemLibrary(lib, .{});
-    // zig-out/bin/nanolight-tests: the tests, to run on another machine.
-    b.step("test-bin", "Install the tests as zig-out/bin/nanolight-tests").dependOn(&b.addInstallArtifact(tests, .{ .dest_sub_path = if (os == .windows) "nanolight-tests.exe" else "nanolight-tests" }).step);
-    b.step("test", "Test Nanolight's search, math, suggestions and panel").dependOn(&b.addRunArtifact(tests).step);
+    // zig-out/bin/keyspark-tests: the tests, to run on another machine.
+    b.step("test-bin", "Install the tests as zig-out/bin/keyspark-tests").dependOn(&b.addInstallArtifact(tests, .{ .dest_sub_path = if (os == .windows) "keyspark-tests.exe" else "keyspark-tests" }).step);
+    b.step("test", "Test Keyspark's search, math, suggestions and panel").dependOn(&b.addRunArtifact(tests).step);
 
     // The walkthrough, rendered offscreen (src/film.zig, tools/film.sh).
-    const film = b.addExecutable(.{ .name = "nanolight-film", .root_module = b.createModule(.{
+    const film = b.addExecutable(.{ .name = "keyspark-film", .root_module = b.createModule(.{
         .root_source_file = b.path("src/film.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "nanoui", .module = nanoui }},
     }) });
-    b.step("film", "Build the walkthrough's renderer (zig-out/bin/nanolight-film)").dependOn(&b.addInstallArtifact(film, .{}).step);
+    b.step("film", "Build the walkthrough's renderer (zig-out/bin/keyspark-film)").dependOn(&b.addInstallArtifact(film, .{}).step);
 
     // The promo's shots, rendered offscreen (src/promo.zig, tools/promo.sh).
-    const promo = b.addExecutable(.{ .name = "nanolight-promo", .root_module = b.createModule(.{
+    const promo = b.addExecutable(.{ .name = "keyspark-promo", .root_module = b.createModule(.{
         .root_source_file = b.path("src/promo.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "nanoui", .module = nanoui }},
     }) });
-    b.step("promo", "Build the promo's renderer (zig-out/bin/nanolight-promo)").dependOn(&b.addInstallArtifact(promo, .{}).step);
+    b.step("promo", "Build the promo's renderer (zig-out/bin/keyspark-promo)").dependOn(&b.addInstallArtifact(promo, .{}).step);
 }
 
-/// Nanolight as a Mac app: its program, its icon, and an Info.plist that
+/// Keyspark as a Mac app: its program, its icon, and an Info.plist that
 /// keeps it out of the Dock (a menu bar app).
 fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, version: []const u8) std.Build.LazyPath {
     const wf = b.addWriteFiles();
     _ = wf.add("Contents/Info.plist", infoPlist(b, version));
-    _ = wf.addCopyFile(exe.getEmittedBin(), "Contents/MacOS/nanolight");
+    _ = wf.addCopyFile(exe.getEmittedBin(), "Contents/MacOS/keyspark");
     _ = wf.addCopyFile(b.path("macos/AppIcon.icns"), "Contents/Resources/AppIcon.icns");
     return wf.getDirectory();
 }
@@ -116,10 +116,10 @@ pub fn infoPlist(b: *std.Build, version: []const u8) []const u8 {
         \\<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         \\<plist version="1.0">
         \\<dict>
-        \\  <key>CFBundleExecutable</key><string>nanolight</string>
-        \\  <key>CFBundleIdentifier</key><string>dev.nanoui.nanolight</string>
-        \\  <key>CFBundleName</key><string>Nanolight</string>
-        \\  <key>CFBundleDisplayName</key><string>Nanolight</string>
+        \\  <key>CFBundleExecutable</key><string>keyspark</string>
+        \\  <key>CFBundleIdentifier</key><string>com.enzimo.keyspark</string>
+        \\  <key>CFBundleName</key><string>Keyspark</string>
+        \\  <key>CFBundleDisplayName</key><string>Keyspark</string>
         \\  <key>CFBundleIconFile</key><string>AppIcon</string>
         \\  <key>CFBundlePackageType</key><string>APPL</string>
         \\  <key>CFBundleShortVersionString</key><string>{s}</string>
@@ -129,9 +129,9 @@ pub fn infoPlist(b: *std.Build, version: []const u8) []const u8 {
         \\  <key>LSUIElement</key><true/>
         \\  <key>NSPrincipalClass</key><string>NSApplication</string>
         \\  <key>NSHighResolutionCapable</key><true/>
-        \\  <key>NSAppleEventsUsageDescription</key><string>Nanolight uses automation to work with Notes, Music and Messages.</string>
-        \\  <key>NSRemindersFullAccessUsageDescription</key><string>Nanolight searches and manages your reminders after you allow access.</string>
-        \\  <key>NSRemindersUsageDescription</key><string>Nanolight searches and manages your reminders after you allow access.</string>
+        \\  <key>NSAppleEventsUsageDescription</key><string>Keyspark uses automation to work with Notes, Music and Messages.</string>
+        \\  <key>NSRemindersFullAccessUsageDescription</key><string>Keyspark searches and manages your reminders after you allow access.</string>
+        \\  <key>NSRemindersUsageDescription</key><string>Keyspark searches and manages your reminders after you allow access.</string>
         \\  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
         \\</dict>
         \\</plist>

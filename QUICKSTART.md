@@ -14,8 +14,8 @@ git config user.email   # verify this is your GitHub noreply address
 ## Run
 ```sh
 zig build test          # run unit, panel, ranking, and integration tests
-zig build run           # build and launch directly from the terminal
-zig build app           # build the macOS .app bundle in zig-out/
+zig build run           # build and launch Keyspark directly from the terminal
+zig build app           # build zig-out/Keyspark.app for /Applications
 ```
 
 ## Verify

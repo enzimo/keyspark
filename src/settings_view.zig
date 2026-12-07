@@ -6,6 +6,7 @@
 //! ⌘, ⌥ or ⌃ (the last chip). Without a host (tests, the film) it still
 //! draws, and changes nothing the app keeps.
 const std = @import("std");
+const font = @import("font.zig");
 const nanoui = @import("nanoui");
 const ui = nanoui.ui;
 const motion = ui.motion;
@@ -176,7 +177,7 @@ pub const Settings = struct {
         const col = ui.div(c).column().wFull().px(20).pt(2).pb(6).gap(10).grow().scrollY();
         defer col.end();
         s.reveal(c, col.id());
-        label(c, p, "Open Nanolight with");
+        label(c, p, "Open Keyspark with");
         s.choices(c, n, p);
         label(c, p, "Search");
         s.switchRow(c, n, p, rows, .suggest, "Google Suggestions");
@@ -201,7 +202,7 @@ pub const Settings = struct {
         label(c, p, "Updates");
         s.updates(c, n, p, rows);
         s.button(c, n, p, rows, .{ .kind = .welcome }, "Show Welcome Again");
-        s.button(c, n, p, rows, .{ .kind = .quit }, "Quit Nanolight");
+        s.button(c, n, p, rows, .{ .kind = .quit }, "Quit Keyspark");
     }
 
     /// Scrolls the selected row into view after ↑/↓ moved to it (its box
@@ -245,7 +246,7 @@ pub const Settings = struct {
                 .bg(if (on) p.sel else p.tile.alpha(0.5)).border(if (on) p.text.alpha(0.35) else p.rim);
             defer b.end();
             if (b.clicked()) s.pick(n, ch);
-            ui.text(c, c.print("{f}", .{ch}), .{ .size = 13.5, .weight = if (on) .semibold else .medium, .color = if (on) p.text else p.sub });
+            font.keys(c, c.print("{f}", .{ch}), .{ .size = 13.5, .weight = if (on) .semibold else .medium, .color = if (on) p.text else p.sub });
         }
         // One's own: the key recorded, or a press away (on the Mac, where
         // Carbon takes any key; a PC keeps to the four).
@@ -257,8 +258,8 @@ pub const Settings = struct {
         defer b.end();
         if (b.clicked()) s.record(n, !s.recording);
         const text = if (s.refused) "Add ⌘, ⌥ or ⌃" else if (s.recording) "Type a shortcut" else if (s.custom) |k| c.print("{f}", .{k}) else "Record…";
-        ui.text(c, text, .{ .size = 13.5, .weight = if (on) .semibold else .medium, .color = if (on) p.text else p.sub });
-        if (s.recording) ui.kbd(c, "esc");
+        font.keys(c, text, .{ .size = 13.5, .weight = if (on) .semibold else .medium, .color = if (on) p.text else p.sub });
+        if (s.recording) font.kbd(c, "esc");
     }
 
     /// Starts or stops waiting for a key of one's own.
@@ -304,7 +305,7 @@ pub const Settings = struct {
                 const name = s.app_name_buf[0..s.app_name_len];
                 s.app_note = switch (h.bind_app(h.ctx, k, name, s.app_path_buf[0..s.app_path_len])) {
                     .ok => "",
-                    .panel_key => "That key opens Nanolight; choose another.",
+                    .panel_key => "That key opens Keyspark; choose another.",
                     .full => "Every place for an app shortcut is taken; remove one first.",
                     .refused => "macOS wouldn't give that key; another app may have it.",
                 };
@@ -415,7 +416,7 @@ pub const Settings = struct {
             defer x.end();
             if (x.clicked()) s.activate(n, r);
             ui.text(c, "Remove", .{ .size = 12, .color = p.sub });
-            if (on) ui.kbd(c, "↩");
+            if (on) font.kbd(c, "↩");
         }
         const add: Row = .{ .kind = .add_app_key };
         const text = if (s.app_recording)
@@ -483,7 +484,7 @@ pub const Settings = struct {
             defer x.end();
             if (x.clicked()) s.activate(n, r);
             ui.text(c, "Remove", .{ .size = 12, .color = p.sub });
-            if (on) ui.kbd(c, "↩");
+            if (on) font.kbd(c, "↩");
         }
         s.button(c, n, p, rows, .{ .kind = .add_folders }, "Add Folders…");
         if (s.folder_note.len > 0) ui.text(c, s.folder_note, .{ .size = 11.5, .color = p.sub, .wrap = true });
@@ -569,7 +570,7 @@ pub const Settings = struct {
     }
 
     fn updates(s: *Settings, c: *ui.Context, n: *panel.Nanolight, p: Palette, rows: []const Row) void {
-        ui.textf(c, .{ .size = 12.5, .color = p.sub }, "Nanolight {s}", .{if (s.version.len > 0) s.version else "(development build)"});
+        ui.textf(c, .{ .size = 12.5, .color = p.sub }, "Keyspark {s}", .{if (s.version.len > 0) s.version else "(development build)"});
         const text = if (s.ready) |v| c.print("Restart to Update to {s}", .{v}) else "Check for Updates";
         s.button(c, n, p, rows, .{ .kind = .updates }, text);
     }
@@ -584,7 +585,7 @@ pub const Settings = struct {
         if (d.clicked()) s.activate(n, r);
         ui.text(c, text, .{ .size = 13.5, .weight = .medium, .color = p.text });
         ui.spacer(c);
-        if ((r.kind == .add_app_key and s.app_recording) or (r.kind == .choice and s.recording)) ui.kbd(c, "esc") else if (on) ui.kbd(c, "↩");
+        if ((r.kind == .add_app_key and s.app_recording) or (r.kind == .choice and s.recording)) font.kbd(c, "esc") else if (on) font.kbd(c, "↩");
     }
 
     fn foot(c: *ui.Context, p: Palette) void {
@@ -592,7 +593,7 @@ pub const Settings = struct {
         const bar = ui.div(c).row().wFull().h(panel.footer_h).px(16).gap(8).itemsCenter();
         defer bar.end();
         ui.text(c, "Back", .{ .size = 12, .color = p.sub.alpha(0.8) });
-        ui.kbd(c, "esc");
+        font.kbd(c, "esc");
     }
 
     fn keys(s: *Settings, c: *ui.Context, n: *panel.Nanolight, rows: []const Row) void {

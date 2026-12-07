@@ -1,4 +1,4 @@
-# Tests Nanolight and builds its app on every push and pull request.
+# Tests Keyspark and builds its app on every push and pull request.
 name: CI
 
 on:

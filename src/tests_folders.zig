@@ -273,7 +273,7 @@ test "Settings adds and removes folder roots, and scrolls a full list within the
     while (moved < folders.max + 20) : (moved += 1) {
         _ = tester.shortcut(.{ .key = ui.Shortcut.down });
         tester.settle(0.05);
-        if (tester.findText("Quit Nanolight")) |rect| {
+        if (tester.findText("Quit Keyspark")) |rect| {
             if (rect.y >= 0 and rect.y + rect.h <= view.max_height) break;
         }
     }

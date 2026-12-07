@@ -48,7 +48,7 @@ pub const Kind = enum {
         return switch (k) {
             .calc => "Calculator",
             .app => if (suggested) "Suggestions" else "Applications",
-            .settings => "Nanolight",
+            .settings => "Keyspark",
             .system => "System",
             .search_web, .suggest => "Google",
             .ask_grok, .search_x => "Ask & Search",

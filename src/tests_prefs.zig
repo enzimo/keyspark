@@ -106,7 +106,7 @@ test "Settings hides the menu bar icon and sends searches out (issues #8, #10)" 
     try std.testing.expect(settings_view.height <= view.max_height);
     try std.testing.expect(t.shortcut(.{ .key = ui.Shortcut.up }));
     t.settle(3);
-    const quit = t.findText("Quit Nanolight").?;
+    const quit = t.findText("Quit Keyspark").?;
     try std.testing.expect(quit.y + quit.h <= settings_view.height);
 }
 
@@ -161,7 +161,7 @@ test "an app gets a key of its own: chosen in the panel, recorded in Settings" {
     t.settle(1);
     s.settings_ui.took(&s, .{ .key = prefs.key });
     t.settle(1);
-    try std.testing.expect(t.hasText("That key opens Nanolight; choose another."));
+    try std.testing.expect(t.hasText("That key opens Keyspark; choose another."));
     try std.testing.expectEqual(@as(usize, 1), prefs.keys.n);
     // Removed.
     try t.clickText("Remove");

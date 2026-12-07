@@ -19,7 +19,7 @@ const settings = @import("settings.zig");
 const keychain = @import("keychain.zig");
 const Settings = settings.Settings;
 
-const service = "dev.nanoui.nanolight";
+const service = "com.enzimo.keyspark";
 const key_account = "sync";
 /// Where versions before the sync server kept their Codegraff key: taken
 /// out of the Keychain at launch.
@@ -150,7 +150,7 @@ pub const Account = struct {
     fn say(a: *Account, comptime fmt: []const u8, args: anytype) void {
         const s = std.fmt.bufPrint(&a.note_buf, fmt, args) catch a.note_buf[0..];
         a.note_len = s.len;
-        std.log.warn("nanolight sync: {s}", .{s});
+        std.log.warn("keyspark sync: {s}", .{s});
         a.hooks.changed(a.hooks.ctx);
     }
 
@@ -233,7 +233,7 @@ pub const Account = struct {
             .url = a.url(&u, "/v1/device/start"),
             .method = "POST",
             .headers = &.{.{ .name = "Content-Type", .value = "application/json" }},
-            .body = "{\"device_label\":\"Nanolight\"}",
+            .body = "{\"device_label\":\"Keyspark\"}",
             .timeout = 15,
         }, started);
     }
@@ -245,7 +245,7 @@ pub const Account = struct {
         defer arena.deinit();
         const Start = struct { device_code: []const u8, user_code: []const u8 = "", verification_uri_complete: []const u8, interval: u32 = 3, expires_in: u32 = 600 };
         const st = std.json.parseFromSliceLeaky(Start, arena.allocator(), r.body, .{ .ignore_unknown_fields = true }) catch
-            return a.fail("The server's answer wasn't a sign-in; is that Nanolight's sync server?");
+            return a.fail("The server's answer wasn't a sign-in; is that Keyspark's sync server?");
         // The approval page must be the server's own: a link elsewhere
         // isn't opened.
         var page_prefix: [320]u8 = undefined;
@@ -499,7 +499,7 @@ pub fn plan(al: std.mem.Allocator, body: []const u8, here: Settings, first: bool
     const Rec = struct { id: []const u8, body: ?[]const u8 = null, version: u64 = 0, deleted: bool = false };
     const Page = struct { records: []const Rec = &.{} };
     const page = std.json.parseFromSliceLeaky(Page, al, body, .{ .ignore_unknown_fields = true }) catch
-        return .{ .problem = "The server's answer wasn't records; is that Nanolight's sync server?" };
+        return .{ .problem = "The server's answer wasn't records; is that Keyspark's sync server?" };
     var version: u64 = 0;
     var remote: ?Settings = null;
     for (page.records) |rec| if (std.mem.eql(u8, rec.id, "settings")) {
@@ -509,7 +509,7 @@ pub fn plan(al: std.mem.Allocator, body: []const u8, here: Settings, first: bool
         // One this version can't read (a newer Nanolight's) is left as it
         // is: never overwritten with less than it holds.
         remote = settings.decode(al, text) orelse
-            return .{ .problem = "The server's settings are from a newer Nanolight; update this one to sync" };
+            return .{ .problem = "The server's settings are from a newer Keyspark; update this one to sync" };
     };
     const stored = remote orelse return .{ .send = here, .version = version };
     // A computer whose clock runs ahead can't pin its choices: no change

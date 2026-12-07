@@ -1,4 +1,4 @@
-# Builds Nanolight for macOS (Apple silicon), Windows and Linux (x86_64 and
+# Builds Keyspark for macOS (Apple silicon), Windows and Linux (x86_64 and
 # arm64, cross-compiled here) and attaches them, with the update feed the
 # app's updater reads (manifest.json, each archive's sha256), to the GitHub
 # release of the tag that was pushed.
@@ -89,8 +89,8 @@ jobs:
 
       - name: Check
         run: |
-          codesign --verify --strict --verbose=2 zig-out/package/Nanolight.app
-          hdiutil verify zig-out/package/nanolight-macos-arm64.dmg
+          codesign --verify --strict --verbose=2 zig-out/package/Keyspark.app
+          hdiutil verify zig-out/package/keyspark-macos-arm64.dmg
           if [ -n "${NOTARY_KEY_PATH:-}" ]; then
             # Validating asks Apple's CloudKit too, which drops the
             # connection now and then (error 68): a few tries, as stapling.
@@ -102,20 +102,20 @@ jobs:
               done
               return 1
             }
-            validate zig-out/package/Nanolight.app
-            validate zig-out/package/nanolight-macos-arm64.dmg
+            validate zig-out/package/Keyspark.app
+            validate zig-out/package/keyspark-macos-arm64.dmg
           fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: nanolight-macos-arm64
+          name: keyspark-macos-arm64
           path: |
-            zig-out/package/nanolight-macos-arm64.dmg
-            zig-out/package/nanolight-macos-arm64.dmg.sha256
-            zig-out/package/nanolight-macos-arm64.zip
-            zig-out/package/nanolight-windows-x86_64.zip
-            zig-out/package/nanolight-linux-x86_64.tar.gz
-            zig-out/package/nanolight-linux-aarch64.tar.gz
+            zig-out/package/keyspark-macos-arm64.dmg
+            zig-out/package/keyspark-macos-arm64.dmg.sha256
+            zig-out/package/keyspark-macos-arm64.zip
+            zig-out/package/keyspark-windows-x86_64.zip
+            zig-out/package/keyspark-linux-x86_64.tar.gz
+            zig-out/package/keyspark-linux-aarch64.tar.gz
             zig-out/package/*.sha256
             zig-out/package/manifest.json
 
@@ -126,8 +126,8 @@ jobs:
         run: |
           tag="$GITHUB_REF_NAME"
           cd zig-out/package
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Nanolight ${tag#v}" --notes "Nanolight ${tag#v} for macOS 14 and later (Apple silicon: open the disk image and drag Nanolight to Applications), Windows 10 and later (x86_64: unzip and run nanolight.exe) and Linux (x86_64, arm64; X11, GTK 3: unpack and run nanolight)."
-          gh release upload "$tag" nanolight-macos-arm64.dmg nanolight-macos-arm64.dmg.sha256 nanolight-macos-arm64.zip \
-            nanolight-windows-x86_64.zip nanolight-linux-x86_64.tar.gz nanolight-linux-aarch64.tar.gz \
-            nanolight-windows-x86_64.zip.sha256 nanolight-linux-x86_64.tar.gz.sha256 nanolight-linux-aarch64.tar.gz.sha256 \
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Keyspark ${tag#v}" --notes "Keyspark ${tag#v} for macOS 14 and later (Apple silicon: open the disk image and drag Keyspark to Applications), Windows 10 and later (x86_64: unzip and run keyspark.exe) and Linux (x86_64, arm64; X11, GTK 3: unpack and run keyspark)."
+          gh release upload "$tag" keyspark-macos-arm64.dmg keyspark-macos-arm64.dmg.sha256 keyspark-macos-arm64.zip \
+            keyspark-windows-x86_64.zip keyspark-linux-x86_64.tar.gz keyspark-linux-aarch64.tar.gz \
+            keyspark-windows-x86_64.zip.sha256 keyspark-linux-x86_64.tar.gz.sha256 keyspark-linux-aarch64.tar.gz.sha256 \
             manifest.json --clobber

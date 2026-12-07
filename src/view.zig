@@ -782,7 +782,7 @@ pub const Nanolight = struct {
                 ui.text(c, a.folder, .{ .size = 11, .color = p.sub.alpha(0.8), .truncate = .ellipsis });
             },
             .settings => {
-                ui.text(c, "Nanolight Settings", .{ .size = 13.5, .weight = .medium, .color = p.text });
+                ui.text(c, "Keyspark Settings", .{ .size = 13.5, .weight = .medium, .color = p.text });
                 ui.text(c, "Shortcut, sync, updates", .{ .size = 12, .color = p.sub.alpha(0.8) });
             },
             .system => {
@@ -889,7 +889,7 @@ pub const Nanolight = struct {
         {
             const info = ui.div(c).grow().minW(0);
             defer info.end();
-            ui.textf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.8), .truncate = .ellipsis }, "{s} · {d} items", .{ if (s.nav.active) (if (s.nav.note.len > 0) s.nav.note else "Folder") else if (s.note.len > 0) s.note else "Nanolight", if (s.nav.active) s.nav.count else s.index.apps.items.len });
+            ui.textf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.8), .truncate = .ellipsis }, "{s} · {d} items", .{ if (s.nav.active) (if (s.nav.note.len > 0) s.nav.note else "Folder") else if (s.note.len > 0) s.note else "Keyspark", if (s.nav.active) s.nav.count else s.index.apps.items.len });
         }
         {
             ui.key(c, "settings-gear");

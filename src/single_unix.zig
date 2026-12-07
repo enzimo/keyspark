@@ -14,9 +14,9 @@ var watch: ?nanoui.fdwatch.Watch = null;
 fn address() ?c.sockaddr.un {
     var a: c.sockaddr.un = .{ .family = c.AF.UNIX, .path = @splat(0) };
     const p = if (c.getenv("XDG_RUNTIME_DIR")) |d|
-        std.fmt.bufPrint(&a.path, "{s}/nanolight.sock", .{std.mem.span(d)}) catch return null
+        std.fmt.bufPrint(&a.path, "{s}/keyspark.sock", .{std.mem.span(d)}) catch return null
     else
-        std.fmt.bufPrint(&a.path, "/tmp/nanolight-{d}.sock", .{c.getuid()}) catch return null;
+        std.fmt.bufPrint(&a.path, "/tmp/keyspark-{d}.sock", .{c.getuid()}) catch return null;
     if (p.len >= a.path.len) return null;
     return a;
 }

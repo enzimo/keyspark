@@ -340,9 +340,9 @@ pub const Live = struct {
         const ready = if (l.updater) |u| u.ready() else null;
         const label = if (ready) |v| std.fmt.bufPrint(&l.update_label, "Restart to Update to {s}", .{v}) catch "Restart to Update" else "Check for Updates";
         const acc = l.accountItems();
-        t.setMenu("Nanolight", &.{
+        t.setMenu("Keyspark", &.{
             .{ .label = "Settings…", .accelerator = "Cmd+,", .click = .of(l, Live.menuSettings) },
-            .{ .label = "Open Nanolight", .click = .of(l, Live.menuShow) },
+            .{ .label = "Open Keyspark", .click = .of(l, Live.menuShow) },
             .{ .label = "Welcome…", .click = .of(l, Live.welcome) },
             .{ .label = "Google Suggestions", .kind = .checkbox, .checked = l.s.suggest_on, .click = .of(l, Live.toggleSuggest) },
             .separator,
@@ -350,7 +350,7 @@ pub const Live = struct {
             acc[1],
             .separator,
             .{ .label = label, .disabled = l.updater == null, .click = .of(l, Live.updateNow) },
-            .{ .label = "Quit Nanolight", .role = .quit },
+            .{ .label = "Quit Keyspark", .role = .quit },
         }) catch {};
     }
 
@@ -449,10 +449,10 @@ pub const Live = struct {
             const why: []const u8 = if (hotkey.unavailable()) |text|
                 text
             else if (mac)
-                std.fmt.bufPrint(&l.key_note, "{f} couldn't be registered: open Nanolight from the menu bar and pick another.", .{choice}) catch "The key couldn't be registered."
+                std.fmt.bufPrint(&l.key_note, "{f} couldn't be registered: open Keyspark from the menu bar and pick another.", .{choice}) catch "The key couldn't be registered."
             else
-                std.fmt.bufPrint(&l.key_note, "{f} is taken by another app: run Nanolight again and pick another in Settings.", .{choice}) catch "The key couldn't be registered.";
-            std.log.warn("nanolight: {f} can't be registered ({s}): {s}", .{ choice, @errorName(e), why });
+                std.fmt.bufPrint(&l.key_note, "{f} is taken by another app: run Keyspark again and pick another in Settings.", .{choice}) catch "The key couldn't be registered.";
+            std.log.warn("keyspark: {f} can't be registered ({s}): {s}", .{ choice, @errorName(e), why });
             l.key_problem = why;
             l.s.note = why;
             return false;
@@ -469,10 +469,10 @@ pub const Live = struct {
         var choices: [app_keys.max]shortcut.Choice = undefined;
         for (l.app_keys.slice(), 0..) |b, i| choices[i] = b.choice;
         const refused = hotkey.registerApps(choices[0..l.app_keys.n], .{ .ctx = l, .func = appPressed }) catch |e| {
-            std.log.warn("nanolight: the apps' keys can't be registered ({s})", .{@errorName(e)});
+            std.log.warn("keyspark: the apps' keys can't be registered ({s})", .{@errorName(e)});
             return;
         };
-        if (refused > 0) std.log.warn("nanolight: {d} app key(s) refused by the system", .{refused});
+        if (refused > 0) std.log.warn("keyspark: {d} app key(s) refused by the system", .{refused});
     }
 
     /// An app's key: the app opens, or comes to the front if it is open
@@ -484,7 +484,7 @@ pub const Live = struct {
         l.runner.hidden();
         if (l.window) |w| if (w.isVisible()) w.hide();
         if (!apps.launch(l.app.io, b.path())) {
-            std.log.warn("nanolight: {s} couldn't be opened", .{b.path()});
+            std.log.warn("keyspark: {s} couldn't be opened", .{b.path()});
             return;
         }
         // Existing shortcuts can retain Apple's Safari alias even when
@@ -652,12 +652,48 @@ const Ask = struct {
 
 /// This platform's archive in each release (macos/package.sh, pc/package.sh).
 const asset = switch (builtin.os.tag) {
-    .macos => "nanolight-macos-arm64.zip",
-    .windows => "nanolight-windows-x86_64.zip",
-    else => "nanolight-linux-" ++ @tagName(builtin.cpu.arch) ++ ".tar.gz",
+    .macos => "keyspark-macos-arm64.zip",
+    .windows => "keyspark-windows-x86_64.zip",
+    else => "keyspark-linux-" ++ @tagName(builtin.cpu.arch) ++ ".tar.gz",
 };
 const version = @import("build_options").version;
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+
+/// One-time macOS migration from the legacy `dev.nanoui.nanolight` defaults
+/// domain so existing shortcuts, abbreviations, folders, and launch counts
+/// carry over seamlessly to Keyspark (`com.enzimo.keyspark`).
+fn migrateLegacyPrefs(kv: nanoui.kv.Store, gpa: std.mem.Allocator) void {
+    if (comptime !mac) return;
+    if (shortcut.onboarded(kv)) return;
+    const objc = nanoui.objc;
+    const pool = objc.Pool.push();
+    defer pool.pop();
+    const legacy = objc.msg(?objc.Object, objc.alloc("NSUserDefaults"), "initWithSuiteName:", .{objc.nsString("dev.nanoui.nanolight")}) orelse return;
+    defer objc.release(legacy);
+    const dict = objc.msg(?objc.Object, legacy, "persistentDomainForName:", .{objc.nsString("dev.nanoui.nanolight")}) orelse return;
+    const keys = objc.msg(objc.Object, dict, "allKeys", .{});
+    const count = objc.msg(objc.NSUInteger, keys, "count", .{});
+    if (count == 0) return;
+    for (0..count) |i| {
+        const kobj = objc.msg(objc.Object, keys, "objectAtIndex:", .{@as(objc.NSUInteger, i)});
+        if (objc.msg(objc.BOOL, kobj, "respondsToSelector:", .{objc.sel("UTF8String")}) == objc.NO) continue;
+        const kptr = objc.msg(?[*:0]const u8, kobj, "UTF8String", .{}) orelse continue;
+        const key = std.mem.span(kptr);
+        if (!std.mem.startsWith(u8, key, "nanolight.")) continue;
+        if (kv.get(gpa, key) catch null) |existing| {
+            gpa.free(existing);
+            continue;
+        }
+        const vobj = objc.msg(?objc.Object, dict, "objectForKey:", .{kobj}) orelse continue;
+        const sptr = if (objc.msg(objc.BOOL, vobj, "respondsToSelector:", .{objc.sel("UTF8String")}) != objc.NO)
+            objc.msg(?[*:0]const u8, vobj, "UTF8String", .{}) orelse continue
+        else if (objc.msg(objc.BOOL, vobj, "respondsToSelector:", .{objc.sel("stringValue")}) != objc.NO) blk: {
+            const sv = objc.msg(?objc.Object, vobj, "stringValue", .{}) orelse continue;
+            break :blk objc.msg(?[*:0]const u8, sv, "UTF8String", .{}) orelse continue;
+        } else continue;
+        kv.set(key, std.mem.span(sptr)) catch {};
+    }
+}
 
 /// The window's view: the panel, in Nanosans and light or dark as the
 /// system is now (nanoui's own pick of the system's theme has no font).
@@ -675,7 +711,7 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, arg, "--version")) {
             var out: [64]u8 = undefined;
             var w = std.Io.File.stdout().writer(init.io, &out);
-            try w.interface.print("nanolight {s}\n", .{version});
+            try w.interface.print("keyspark {s}\n", .{version});
             return w.interface.flush();
         }
         if (std.mem.eql(u8, arg, "--toggle")) {
@@ -686,11 +722,12 @@ pub fn main(init: std.process.Init) !void {
     // Linux: GTK 3, where a window can be put somewhere (GTK 4 lets only
     // the compositor place one), unless the user asked for another.
     if (builtin.os.tag == .linux and std.c.getenv("NANOUI_GTK") == null) _ = setenv("NANOUI_GTK", "3", 0);
-    const app = try nanoui.App.create(init, .{ .name = "Nanolight", .quit_on_last_window_closed = false });
+    const app = try nanoui.App.create(init, .{ .name = "Keyspark", .quit_on_last_window_closed = false });
     defer app.destroy();
     var index: Index = .init(init.gpa);
     defer index.deinit();
     const kv = nanoui.kv.standard();
+    migrateLegacyPrefs(kv, init.gpa);
     var book: @import("abbreviations.zig").Book = .{ .gpa = init.gpa, .kv = kv };
     defer book.deinit();
     book.load();
@@ -725,7 +762,7 @@ pub fn main(init: std.process.Init) !void {
     // The rows first, so a snapshot is as tall as the panel.
     s.rebuild();
     var options: nanoui.WindowOptions = .{
-        .title = "Nanolight",
+        .title = "Keyspark",
         .resizable = false,
         .visible = false,
         .on_key = .{ .ctx = &live, .func = Live.keyChanged },
@@ -736,7 +773,7 @@ pub fn main(init: std.process.Init) !void {
     live.window = try app.newWindow(options);
     if (app.flags.hidden) return app.run();
     // The newest launch is the one that stays; it hears `--toggle` (single.zig).
-    if (single.claim(.{ .ctx = &live, .func = Live.command }) > 0) std.log.info("nanolight: asked an older copy to quit", .{});
+    if (single.claim(.{ .ctx = &live, .func = Live.command }) > 0) std.log.info("keyspark: asked an older copy to quit", .{});
     panel.setup(app, live.window.?, &s, if (o.active) o.height() else s.height());
     _ = live.useKey(live.choice);
     live.app_keys.load(kv, init.gpa);
@@ -747,7 +784,7 @@ pub fn main(init: std.process.Init) !void {
     o.unavailable = hotkey.unavailable();
     // The first run: the welcome, in the panel.
     if (!shortcut.onboarded(kv)) o.start(live.choice);
-    if (mac) live.tray = try app.newTray(.{ .symbol = "magnifyingglass", .tooltip = "Nanolight" });
+    if (mac) live.tray = try app.newTray(.{ .symbol = "magnifyingglass", .tooltip = "Keyspark" });
     // The menu bar icon, unless Settings took it away.
     if (kv.get(init.gpa, menu_bar_key) catch null) |v| {
         defer init.gpa.free(v);
@@ -756,10 +793,10 @@ pub fn main(init: std.process.Init) !void {
     // A release build checks its GitHub releases; one run from zig-out
     // can't replace itself, and leaves the item off.
     const updater = nanoui.Updater.start(init, .{
-        .repo = "justrach/nanolight",
+        .repo = "enzimo/keyspark",
         .asset = asset,
         .version = version,
-        .name = "Nanolight",
+        .name = "Keyspark",
         .changed = .{ .ctx = &live, .func = Live.updated },
     }) catch null;
     defer if (updater) |u| u.deinit();
