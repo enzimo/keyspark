@@ -8,6 +8,8 @@
 const std = @import("std");
 const search = @import("search.zig");
 const calc = @import("calc.zig");
+const units = @import("units.zig");
+const carry = @import("carry.zig");
 const mac = @import("builtin").os.tag == .macos;
 
 /// The key held for the panel's shortcuts (⌘1, ⌘↩, ⌘,): Ctrl on a PC.
@@ -82,6 +84,19 @@ pub const Results = struct {
     /// A whole answer in hexadecimal too ("0xC00"), else empty.
     hex_buf: [24]u8 = undefined,
     hex: []const u8 = "",
+    /// A unit conversion's side of the card: what was typed read back
+    /// ("5 ft 3 in") over its unit's name; empty for math.
+    from_buf: [64]u8 = undefined,
+    from: []const u8 = "",
+    from_name: []const u8 = "",
+    /// Math that went on from the last answer, written out for the card
+    /// ("3,072 × 2"); empty when the card shows the query as typed.
+    expr_buf: [128]u8 = undefined,
+    expr: []const u8 = "",
+    /// What a continuation goes on from (carry.zig), set by the panel.
+    base: ?carry.Last = null,
+    /// The math row's answer as it would be carried on: its value and unit.
+    value: carry.Last = .{ .value = 0 },
 
     pub fn slice(r: *const Results) []const Row {
         return r.rows[0..r.n];
@@ -97,6 +112,9 @@ pub const Results = struct {
     pub fn buildWith(r: *Results, query_in: []const u8, names: []const []const u8, boost: []const u16, suggestions: []const u32, web: []const []const u8, opts: search.Options) void {
         r.n = 0;
         r.scoped = false;
+        r.from = "";
+        r.from_name = "";
+        r.expr = "";
         const query = std.mem.trim(u8, query_in, " ");
         r.suggested = query.len == 0;
         if (query.len == 0) {
@@ -105,14 +123,16 @@ pub const Results = struct {
         }
         var ranked: [max_apps]search.Ranked = undefined;
         const n = search.rankWith(query, names, boost, &ranked, opts);
-        if (n == 0 or !ranked[0].preference.known()) if (calc.eval(query)) |v| {
-            r.answer = calc.format(&r.answer_buf, v, true);
-            r.hex = if (v >= 0 and v < 1e15 and v == @round(v))
-                std.fmt.bufPrint(&r.hex_buf, "0x{X}", .{@as(u64, @intFromFloat(v))}) catch ""
-            else
-                "";
-            r.push(.{ .kind = .calc });
-        };
+        if (n == 0 or !ranked[0].preference.known()) {
+            const cont = if (r.base) |b| carry.resolve(query, b, &r.expr_buf) else null;
+            if (cont != null and carry.leads(query)) {
+                r.carried(cont.?);
+            } else if (calc.eval(query)) |v| {
+                r.math(v);
+            } else if (units.parse(query)) |cv| {
+                r.conversion(&cv);
+            } else if (cont) |k| r.carried(k);
+        }
         for (ranked[0..n]) |x| r.push(.{ .kind = .app, .app = x.index, .match = x.match });
         // "settings" / "preferences": Nanolight's own screen, right under
         // the apps: Return still opens System Settings, a key away from this.
@@ -140,6 +160,36 @@ pub const Results = struct {
         for (ranked[0..n]) |x| r.push(.{ .kind = .app, .app = x.index, .match = x.match });
     }
 
+    fn math(r: *Results, v: f64) void {
+        r.answer = calc.format(&r.answer_buf, v, true);
+        r.hex = if (v >= 0 and v < 1e15 and v == @round(v))
+            std.fmt.bufPrint(&r.hex_buf, "0x{X}", .{@as(u64, @intFromFloat(v))}) catch ""
+        else
+            "";
+        r.value = .{ .value = v };
+        r.push(.{ .kind = .calc });
+    }
+
+    /// Offline, so the math row: it copies as math does.
+    fn conversion(r: *Results, cv: *const units.Conversion) void {
+        r.answer = units.amount(&r.answer_buf, cv.value, cv.to);
+        r.hex = cv.to.name;
+        r.from = units.source(&r.from_buf, cv);
+        r.from_name = cv.fromName();
+        r.value = .{ .value = cv.value, .unit = cv.to };
+        r.push(.{ .kind = .calc });
+    }
+
+    fn carried(r: *Results, k: carry.Carried) void {
+        switch (k.answer) {
+            .math => |v| {
+                r.math(v);
+                r.expr = k.expr;
+            },
+            .conversion => |cv| r.conversion(&cv),
+        }
+    }
+
     /// "settings" and "preferences", the words people type for this.
     fn isSettings(query: []const u8) bool {
         return std.ascii.eqlIgnoreCase(query, "settings") or std.ascii.eqlIgnoreCase(query, "preferences");
@@ -161,6 +211,13 @@ pub const Results = struct {
         return name;
     }
 };
+
+/// What Return on the math row copies for `query` alone (no last answer to
+/// go on from): the number as shown, ungrouped, without its unit.
+pub fn copied(buf: []u8, query: []const u8) ?[]const u8 {
+    if (calc.eval(query)) |v| return calc.format(buf, v, false);
+    return units.copy(buf, query);
+}
 
 /// The address a web row opens for `query`.
 pub fn url(buf: []u8, kind: Kind, query: []const u8) []const u8 {

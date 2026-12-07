@@ -16,6 +16,7 @@ const apps = @import("apps.zig");
 const search_mod = @import("search.zig");
 const navigation = @import("navigation.zig");
 const abbreviations = @import("abbreviations.zig");
+const carry = @import("carry.zig");
 
 /// What the panel asks of whatever shows it (the window, or the film).
 pub const Host = struct {
@@ -127,6 +128,14 @@ pub const Nanolight = struct {
     accepted: navigation.Accepted = .{},
     tab_latched: bool = false,
     navigation_handled: bool = false,
+    /// The last answer taken, by Return or Tab, which the next calculation
+    /// can go on from (carry.zig). Memory-only: outlives hiding the panel.
+    last: ?carry.Last = null,
+    /// What the query goes on from: `last` as it was when the query was typed.
+    base: ?carry.Last = null,
+    base_for: u64 = 0,
+    /// The answer Tab put in the field, as it was put: not asked of Google.
+    carried: u64 = 0,
 
     /// A recalled panel always opens at the main launcher.
     pub fn reveal(s: *Nanolight) void {
@@ -261,7 +270,15 @@ pub const Nanolight = struct {
             tab = true;
         };
         if (!tab) s.tab_latched = false;
-        if (tab and !s.tab_latched and s.atEnd(c)) {
+        if (s.answer()) |a| {
+            if (tab and !s.tab_latched and s.atEnd(c)) {
+                s.tab_latched = true;
+                s.carryOn(a);
+            } else if (s.rightAtEnd(c)) {
+                c.input.ops = &.{};
+                s.carryOn(a);
+            }
+        } else if (tab and !s.tab_latched and s.atEnd(c)) {
             s.tab_latched = true;
             _ = s.completeSelected();
         }
@@ -352,6 +369,36 @@ pub const Nanolight = struct {
         if (s.query.want_caret) |at| return at == s.query.text().len;
         if (c.edits.get(s.query.last_id)) |e| return e.caret == s.query.text().len and e.anchor == e.caret and e.marked == null;
         return true;
+    }
+
+    fn answer(s: *const Nanolight) ?carry.Last {
+        if (s.res.n == 0) return null;
+        return switch (s.res.rows[@min(s.sel, s.res.n - 1)].kind) {
+            .calc => s.res.value,
+            else => null,
+        };
+    }
+
+    fn rightAtEnd(s: *const Nanolight, c: *ui.Context) bool {
+        const ops = c.input.ops;
+        if (!s.atEnd(c) or ops.len != 1) return false;
+        return switch (ops[0]) {
+            .command => |cmd| cmd == .move_right,
+            else => false,
+        };
+    }
+
+    fn carryOn(s: *Nanolight, a: carry.Last) void {
+        s.last = a;
+        var buf: [64]u8 = undefined;
+        const t = carry.plain(&buf, a);
+        s.query.set(t);
+        s.query.want_selection = .{ t.len, t.len };
+        s.carried = std.hash.Wyhash.hash(0, t);
+    }
+
+    pub fn continues(s: *const Nanolight, q: []const u8) bool {
+        return std.hash.Wyhash.hash(0, q) == s.carried or carry.continues(q, s.base);
     }
 
     pub fn activeIndex(s: *const Nanolight) *Index {
@@ -471,7 +518,7 @@ pub const Nanolight = struct {
                 s.requestFolder(path_buf[0..item.path.len], q[0..prefix_len]);
                 continue;
             }
-            if (@import("calc.zig").eval(q) != null) return;
+            if (@import("calc.zig").eval(q) != null or @import("units.zig").parse(q) != null or s.continues(q)) return;
             const slash = std.mem.indexOfScalar(u8, q, '/') orelse return;
             if (@import("builtin").os.tag == .windows and slash == 2 and std.ascii.isAlphabetic(q[0]) and q[1] == ':') {
                 s.requestFolder(q[0..3], q[0..3]);
@@ -577,11 +624,16 @@ pub const Nanolight = struct {
         s.built = h;
         // "Copied" was the last answer's: new words end it at once.
         s.copied_at = -10;
+        if (h != s.base_for) {
+            s.base = s.last;
+            s.base_for = h;
+        }
+        if (h != s.carried) s.carried = 0;
         if (s.accepted.text_len > 0 and !std.ascii.eqlIgnoreCase(s.accepted.text_buf[0..s.accepted.text_len], q)) s.accepted.text_len = 0;
         s.route();
         s.built = h;
         s.web.n = 0;
-        if (!s.nav.active) if (s.host) |host| if (host.suggest) |ask| if (s.suggest_on and suggest.eligible(q) and @import("calc.zig").eval(q) == null) {
+        if (!s.nav.active) if (s.host) |host| if (host.suggest) |ask| if (s.suggest_on and suggest.eligible(q) and @import("calc.zig").eval(q) == null and @import("units.zig").parse(q) == null and !s.continues(q)) {
             if (!s.cache.lookup(q, &s.web)) ask(host.ctx, q);
         };
         s.fill();
@@ -603,6 +655,7 @@ pub const Nanolight = struct {
         // Only an empty query lists them (results.zig): not worked out per key.
         const ns = if (std.mem.trim(u8, s.query.text(), " ").len == 0) ix.suggestions(&sug) else 0;
         var web: [suggest.max_rows][]const u8 = undefined;
+        s.res.base = s.base;
         s.res.buildWith(s.query.text(), ix.names.items, ix.launches.items, sug[0..ns], s.web.slices(&web), ranking.options());
         s.res.mixed = false;
         for (s.res.slice()) |r| if (r.kind == .app and ix.apps.items[r.app].kind != .app) {
@@ -749,7 +802,7 @@ pub const Nanolight = struct {
 
     fn calcCard(s: *Nanolight, c: *ui.Context, p: Palette) void {
         const copied = motions.notice(c, s.copied_at, motions.copied_hold, motions.notice_fade);
-        @import("calc_card.zig").draw(c, p, s.query.text(), s.res.answer, s.res.hex, copied);
+        @import("calc_card.zig").draw(c, p, s.query.text(), &s.res, copied);
     }
 
     /// The row's picture: the app's icon, or a symbol on a quiet tile.
@@ -854,6 +907,11 @@ pub const Nanolight = struct {
         ui.text(c, action, .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
         ui.kbd(c, "↩");
         ui.div(c).w(1).h(14).bg(p.hair).end();
+        if (s.answer() != null) {
+            ui.text(c, "Use Answer", .{ .size = 12, .color = p.sub.alpha(0.8) });
+            ui.kbd(c, "⇥");
+            ui.div(c).w(1).h(14).bg(p.hair).end();
+        }
         ui.text(c, if (s.nav.active) "Parent" else "Close", .{ .size = 12, .color = p.sub.alpha(0.8) });
         ui.kbd(c, if (s.nav.active) results.mod ++ "↑" else "esc");
     }
@@ -865,9 +923,10 @@ pub const Nanolight = struct {
         if (s.picking) return s.chose(r);
         switch (r.kind) {
             .calc => {
+                const a = s.answer() orelse return;
                 var buf: [64]u8 = undefined;
-                const v = @import("calc.zig").eval(s.query.text()) orelse return;
-                c.clipboard.write(c.clipboard.ctx, @import("calc.zig").format(&buf, v, false));
+                c.clipboard.write(c.clipboard.ctx, carry.plain(&buf, a));
+                s.last = a;
                 s.copied_at = c.time;
                 return;
             },
