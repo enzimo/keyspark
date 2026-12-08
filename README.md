@@ -69,4 +69,8 @@ See [QUICKSTART.md](QUICKSTART.md), [AGENTS.md](AGENTS.md), and [CONTRIBUTING.md
 
 ## License
 
-MIT (with bundled Nanosans font under SIL Open Font License 1.1 in `src/fonts/OFL.txt`).
+MIT (see [LICENSE](LICENSE); bundled Nanosans font is licensed under the SIL Open Font License 1.1 in [`src/fonts/OFL.txt`](src/fonts/OFL.txt)).
+
+## Credits
+
+Keyspark is a fork of [Nanolight](https://github.com/justrach/nanolight), originally created by **Rach Pradhan** ([@justrach](https://github.com/justrach)). It is also built on [nanoui](https://github.com/justrach/nanoui) and uses the [Nanosans](https://github.com/justrach/nanofont) typeface by the same author. Full credit for the original launcher, UI framework, and typeface goes to Rach Pradhan and the upstream contributors.
