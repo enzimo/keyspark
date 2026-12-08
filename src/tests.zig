@@ -690,3 +690,31 @@ test "\"settings\" with many matching apps and Google's completions still fits" 
     s.answered("settings", &four);
     try std.testing.expect(s.height() <= view.max_height);
 }
+
+test "queries whose 64-bit Wyhash sets bit 63 render without panicking" {
+    const gpa = std.testing.allocator;
+    var ix: Index = .init(gpa);
+    defer ix.deinit();
+    ix.starters = &mac_starters;
+    try ix.add("Safari", "/Applications/Safari.app");
+    try ix.add("Notes", "/Applications/Notes.app");
+    var s: view.Nanolight = .{ .index = &ix };
+    defer s.query.deinit();
+    s.reveal();
+    var t: ui.Tester = undefined;
+    try t.init(gpa, .init(&s, view.Nanolight.view), .{ .width = view.width, .height = view.max_height, .dark = true });
+    defer t.deinit();
+    t.settle(1);
+
+    // Find a query whose Wyhash has bit 63 set (fails nanoui's i64 fast path if printed as "{d}").
+    var saw_high_bit = false;
+    var qbuf: [16]u8 = undefined;
+    for (0..32) |i| {
+        const q = try std.fmt.bufPrint(&qbuf, "q{d}", .{i});
+        if ((std.hash.Wyhash.hash(0, q) >> 63) == 0) continue;
+        saw_high_bit = true;
+        press(&t, &.{ .{ .command = .select_all }, .{ .command = .delete_backward }, .{ .insert = q } });
+        break;
+    }
+    try std.testing.expect(saw_high_bit);
+}

@@ -747,7 +747,8 @@ pub const Nanolight = struct {
             y += rh;
         }
         // A new list: the highlight is there at once; moving in it, it slides.
-        const fresh = c.print("{d}", .{s.built});
+        // Avoid bare "{d}" with u64: nanoui's runtime fast path casts "{d}" to i64.
+        const fresh = c.print("{d}y", .{s.built});
         const hy = motion.number(c, fresh, sel_y, .{ .spring = slide });
         const hh = motion.number(c, c.print("{d}h", .{s.built}), sel_h, .{ .spring = slide });
         ui.div(c).absolute().offset(0, hy).w(width - list_pad * 2).h(hh).rounded(10).bg(p.sel).border(p.rim).end();
