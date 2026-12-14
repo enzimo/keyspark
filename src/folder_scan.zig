@@ -84,7 +84,7 @@ pub const Scanner = struct {
     }
 
     pub fn note(s: *const Scanner) []const u8 {
-        if (s.failed) return "Folder scanning could not start. Try reopening Nanolight.";
+        if (s.failed) return "Folder scanning could not start. Try reopening Keyspark.";
         if (s.job != null) return "Scanning folders…";
         if (s.limited) return "Search is limited to the first 20,000 entries. Choose smaller folders to include more contents.";
         if (s.unavailable > 0) return "Some folders could not be read. Check their permissions or reconnect their volumes.";

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Nanolight walkthrough (src/film.zig), 26 seconds at
+# The Keyspark walkthrough (src/film.zig), 26 seconds at
 # 1080p: frames rendered offscreen (no window shows), the system's Sonoma
 # wallpaper behind the panel, and a soft tick for each key pressed and a
 # breath of air as the panel opens. macOS (the wallpaper and the film are).
@@ -7,9 +7,9 @@
 #     tools/film.sh [out.mp4] [--light]
 set -eu
 cd "$(dirname "$0")/.."
-out="${1:-zig-out/nanolight/nanolight.mp4}"
+out="${1:-zig-out/keyspark/keyspark.mp4}"
 flag="${2:-}"
-dir=zig-out/nanolight
+dir=zig-out/keyspark
 mkdir -p "$dir" "$(dirname "$out")"
 wall="$dir/wallpaper.jpg"
 if [ ! -f "$wall" ]; then
@@ -18,7 +18,7 @@ if [ ! -f "$wall" ]; then
     sips -c 1440 2560 "$dir/wallpaper-square.jpg" --out "$wall" >/dev/null
 fi
 zig build film -Doptimize=ReleaseFast
-bin=zig-out/bin/nanolight-film
+bin=zig-out/bin/keyspark-film
 silent="$dir/silent.mp4"
 # The cover (the video's thumbnail, the README's picture): the real panel
 # over src/backdrop.jpg, art made with OpenAI's image model.

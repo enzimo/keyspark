@@ -93,7 +93,7 @@ const esc: Op = .{ .key = .{ .sc = .{ .key = S.escape }, .label = "esc" } };
 /// were the first film's).
 const script = later([_]Step{
     .{ .at = 2.4, .op = .show },
-    .{ .at = 3.0, .op = say("New in Nanolight 2.0", "") },
+    .{ .at = 3.0, .op = say("New in Keyspark", "") },
     .{ .at = 5.1, .op = .{ .key = .{ .sc = .{ .key = ',', .cmd = true }, .label = "⌘ ," } } },
     .{ .at = 5.1, .op = say("Settings, in the panel", "⌘ ,") },
     .{ .at = 7.6, .op = esc },
@@ -191,7 +191,7 @@ fn cues(io: std.Io) !void {
 fn readAll(io: std.Io, gpa: std.mem.Allocator, path: ?[]const u8) ?[]const u8 {
     const p = path orelse return null;
     return std.Io.Dir.cwd().readFileAlloc(io, p, gpa, .limited(64 << 20)) catch |e| {
-        std.debug.print("nanolight-promo: {s}: {t}\n", .{ p, e });
+        std.debug.print("keyspark-promo: {s}: {t}\n", .{ p, e });
         return null;
     };
 }
@@ -212,7 +212,7 @@ pub fn main(init: std.process.Init) !void {
     }
     const screen = std.mem.eql(u8, shot, "screen");
     if (!screen and !std.mem.eql(u8, shot, "main")) {
-        std.debug.print("nanolight-promo: --shot=main or --shot=screen\n", .{});
+        std.debug.print("keyspark-promo: --shot=main or --shot=screen\n", .{});
         return error.UnknownShot;
     }
     const wall = readAll(io, gpa, wall_path);
@@ -225,7 +225,7 @@ pub fn main(init: std.process.Init) !void {
     for (apps) |p| ix.add(std.fs.path.stem(p), p) catch {};
     // A Raycast extension's command and a script command, among the apps.
     ix.addIn("Hacker News", "raycast:/promo/hacker-news#frontpage", "Hacker News") catch {};
-    ix.addIn("System Info", "script:/promo/system-info.sh", "Nanolight Demos") catch {};
+    ix.addIn("System Info", "script:/promo/system-info.sh", "Keyspark Demos") catch {};
     ix.sort();
     const hn_icon = readAll(io, gpa, hn_icon_path);
     if (hn_icon) |png| if (ix.find("Hacker News")) |i| {

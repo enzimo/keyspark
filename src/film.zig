@@ -1,12 +1,12 @@
-//! A 26-second walkthrough of Nanolight, rendered offscreen: the panel on
+//! A 26-second walkthrough of Keyspark, rendered offscreen: the panel on
 //! a desktop in a Tester, 30 frames a second, each frame's pixels to
 //! standard output for ffmpeg. Keys reach it as they would from the
 //! keyboard (text operations and shortcuts), through the Tester alone:
 //! no window shows, nothing reaches the screen, nothing is opened.
 //!
 //!     tools/film.sh [out.mp4]          # renders, adds key ticks
-//!     zig-out/bin/nanolight-film --still=10.5:/tmp/f.png
-//!     zig-out/bin/nanolight-film --cues
+//!     zig-out/bin/keyspark-film --still=10.5:/tmp/f.png
+//!     zig-out/bin/keyspark-film --cues
 const std = @import("std");
 const nanoui = @import("nanoui");
 const ui = nanoui.ui;
@@ -165,7 +165,7 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    var wall_path: []const u8 = "zig-out/nanolight/wallpaper.jpg";
+    var wall_path: []const u8 = "zig-out/keyspark/wallpaper.jpg";
     var stills: std.ArrayList(struct { frame: usize, path: []const u8 }) = .empty;
     defer stills.deinit(gpa);
     var dark = true;
@@ -208,7 +208,7 @@ pub fn main(init: std.process.Init) !void {
     var worst: f64 = 0;
     // A typo, and a query nothing matches: the typo tier then runs on every app.
     for ([_][]const u8{ "s", "saf", "ss", "2^10 * 3", "liquid glass", "chorme", "zqxjkvwy" }) |q| worst = @max(worst, measure(&ix, q));
-    std.debug.print("nanolight-film: {d} apps, the slowest key {d:.1} µs\n", .{ ix.apps.items.len, worst });
+    std.debug.print("keyspark-film: {d} apps, the slowest key {d:.1} µs\n", .{ ix.apps.items.len, worst });
     d.outro_lines = .{
         try std.fmt.bufPrint(&d.outro_buf[0], "{d} apps indexed in {d:.1} ms", .{ ix.apps.items.len, scan_ms }),
         try std.fmt.bufPrint(&d.outro_buf[1], "every key ranked in under {d:.0} µs", .{@ceil(worst)}),

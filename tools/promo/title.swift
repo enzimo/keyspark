@@ -2,8 +2,8 @@
 // beats; tools/promo.sh fades them in and out over black before the
 // laptops come up.
 //
-//     swift tools/promo/title.swift now out.png          // "Nanolight is now on" / "Mac · Windows · Linux"
-//     swift tools/promo/title.swift intro out.png icon.png  // the icon, "Introducing" / "Nanolight 2.0" / Raycast
+//     swift tools/promo/title.swift now out.png          // "Keyspark is now on" / "Mac · Windows · Linux"
+//     swift tools/promo/title.swift intro out.png icon.png  // the icon, "Introducing" / "Keyspark" / Raycast
 import AppKit
 
 let args = CommandLine.arguments
@@ -28,14 +28,14 @@ func line(_ s: String, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, y: 
 }
 
 if beat == "now" {
-    line("Nanolight is now on", size: 44, weight: .regular, alpha: 0.72, y: 470, tracking: -0.4)
+    line("Keyspark is now on", size: 44, weight: .regular, alpha: 0.72, y: 470, tracking: -0.4)
     line("Mac  ·  Windows  ·  Linux", size: 96, weight: .semibold, alpha: 1, y: 572, tracking: -2)
 } else {
     if args.count > 3, let icon = NSImage(contentsOfFile: args[3]) {
         icon.draw(in: NSRect(x: (w - 136) / 2, y: h - 300 - 136, width: 136, height: 136))
     }
     line("Introducing", size: 40, weight: .regular, alpha: 0.7, y: 500, tracking: -0.3)
-    line("Nanolight 2.0", size: 112, weight: .bold, alpha: 1, y: 592, tracking: -3)
+    line("Keyspark", size: 112, weight: .bold, alpha: 1, y: 592, tracking: -3)
     line("with Raycast extension support", size: 40, weight: .medium, alpha: 0.78, y: 690, tracking: -0.3)
 }
 NSGraphicsContext.restoreGraphicsState()

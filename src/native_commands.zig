@@ -12,7 +12,7 @@ pub const prefix = "native:";
 pub const manage_path = "native:integrations";
 pub const Hooks = struct { ctx: *anyopaque, redraw: *const fn (*anyopaque) void, open: *const fn (*anyopaque, []const u8) void, copy: *const fn (*anyopaque, []const u8) void, copy_private: *const fn (*anyopaque, []const u8) void, copy_file: *const fn (*anyopaque, []const u8) bool, rescan: *const fn (*anyopaque) void, hide: *const fn (*anyopaque) void, paste: *const fn (*anyopaque) bool };
 pub fn scan(ix: *@import("apps.zig").Index, kv: nanoui.kv.Store) void {
-    ix.addEntry("Native Integrations", manage_path, "Nanolight", .command) catch {};
+    ix.addEntry("Native Integrations", manage_path, "Keyspark", .command) catch {};
     var arena = std.heap.ArenaAllocator.init(mem);
     defer arena.deinit();
     const a = arena.allocator();
@@ -614,7 +614,7 @@ pub const Runner = struct {
         if (std.mem.eql(u8, id, "password") or std.mem.eql(u8, id, "paste")) {
             r.hooks.copy_private(r.hooks.ctx, item.password);
             if (std.mem.eql(u8, id, "paste")) {
-                if (r.hooks.paste(r.hooks.ctx)) r.hooks.hide(r.hooks.ctx) else r.ext.note("Password copied. Close Nanolight and press Cmd+V.", false);
+                if (r.hooks.paste(r.hooks.ctx)) r.hooks.hide(r.hooks.ctx) else r.ext.note("Password copied. Close Keyspark and press Cmd+V.", false);
             } else r.ext.note("Password copied", false);
             return;
         }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The promo (src/promo.zig): 40 seconds of what is new in Nanolight 2.0, 1920x1080 at 60 fps, to
+# The promo (src/promo.zig): 40 seconds of Keyspark, 1920x1080 at 60 fps, to
 # docs/promo.mp4 and a silent preview, docs/promo-preview.gif. macOS, with
 # ffmpeg, Blender (/Applications/Blender.app, or $BLENDER) and Swift.
 #
@@ -53,7 +53,7 @@ win_key=${WIN_KEY:-2.55}
 open_at=3.4
 
 zig build promo -Doptimize=ReleaseFast
-bin=zig-out/bin/nanolight-promo
+bin=zig-out/bin/keyspark-promo
 # Grain costs bits: a cap keeps the video under GitHub's file limits.
 enc="-c:v libx264 -preset slow -crf 18 -tune film -maxrate 12M -bufsize 24M -pix_fmt yuv420p -r 60"
 
@@ -83,7 +83,7 @@ ffmpeg -loglevel error -y -framerate 60 -start_number 1 -i "$dir/laptop/%04d.png
 
 # The pivot. The MacBook pulls back from its display (the panel open on
 # it), the camera pans across to Dell's XPS 13, whose display shows
-# Nanolight on Windows, and comes round to it.
+# Keyspark on Windows, and comes round to it.
 rm -rf "$dir/mac-screen" "$dir/mac-out" "$dir/xps-screen" "$dir/xps-in"
 mkdir -p "$dir/mac-screen" "$dir/mac-out" "$dir/xps-screen" "$dir/xps-in"
 last="$PWD/$frames/$(printf %04d "$count").png"

@@ -1,4 +1,4 @@
-//! Nanolight, after Peekalight: a launcher that opens over everything on
+//! Keyspark (forked from justrach/nanolight): a launcher that opens over everything on
 //! ⌘Space, or the key picked in its welcome (onboard.zig), or from its
 //! menu bar icon; finds apps as you type (initials
 //! too: "ss" is System Settings), answers math, and hands anything else to
@@ -7,7 +7,7 @@
 //! (NSVisualEffectView, as launchers use), nanoui drawing on it.
 //! It lives in the menu bar: no Dock icon, nothing drawn while idle.
 //!
-//! `zig build run`, or `zig build app` and open zig-out/Nanolight.app
+//! `zig build run`, or `zig build app` and open zig-out/Keyspark.app
 //! (its icon, icon.png, is drawn by tools/icon.py).
 //! The walkthrough film, rendered offscreen: `tools/film.sh` (film.zig).
 const std = @import("std");

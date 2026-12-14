@@ -3,7 +3,7 @@ const c = @import("common.zig");
 const t = c.types;
 const crypto = @import("vault_crypto.zig");
 pub fn tokenBody(a: std.mem.Allocator, client: []const u8, client_secret: []const u8, device: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(a, "grant_type=client_credentials&scope=api&client_id={s}&client_secret={s}&deviceType=7&deviceIdentifier={s}&deviceName=Nanolight", .{ try c.escaped(a, client), try c.escaped(a, client_secret), try c.escaped(a, device) });
+    return std.fmt.allocPrint(a, "grant_type=client_credentials&scope=api&client_id={s}&client_secret={s}&deviceType=7&deviceIdentifier={s}&deviceName=Keyspark", .{ try c.escaped(a, client), try c.escaped(a, client_secret), try c.escaped(a, device) });
 }
 pub fn run(a: std.mem.Allocator, input: t.Input) !t.Output {
     if (input.operation == .generate) {

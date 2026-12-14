@@ -38,6 +38,7 @@ pub fn matches(query: []const u8, value: []const u8) bool {
     return query.len == 0 or @import("../search.zig").score(query, value) != null;
 }
 pub fn secret(a: std.mem.Allocator, provider: types.Provider, key: []const u8) []const u8 {
+    // Keep the legacy service prefix so existing Keychain credentials stay readable across the rename.
     const service = std.fmt.allocPrint(a, "nanolight.native.{s}", .{@tagName(provider)}) catch return "";
     return @import("../keychain.zig").get(a, service, key) orelse "";
 }
@@ -79,9 +80,9 @@ pub fn problem(err: anyerror) []const u8 {
         error.AuthenticationRequired => "Open Configure and enter your account credentials.",
         error.PermissionOrRateLimit => "The service denied access or its rate limit was reached. Check token permissions and try later.",
         error.RateLimited => "The service is rate limited. Try again later.",
-        error.AutomationDenied => "Allow Nanolight in System Settings > Privacy & Security > Automation, then try again.",
-        error.RemindersDenied => "Allow Nanolight in System Settings > Privacy & Security > Reminders, then try again.",
-        error.MessagesAccessDenied => "Allow Nanolight Full Disk Access in System Settings > Privacy & Security, then reopen Nanolight.",
+        error.AutomationDenied => "Allow Keyspark in System Settings > Privacy & Security > Automation, then try again.",
+        error.RemindersDenied => "Allow Keyspark in System Settings > Privacy & Security > Reminders, then try again.",
+        error.MessagesAccessDenied => "Allow Keyspark Full Disk Access in System Settings > Privacy & Security, then reopen Keyspark.",
         error.PlatformNotSupported => "This integration uses macOS APIs and is available on a Mac.",
         error.NetworkUnavailable => "The service could not be reached. Check your connection and server address.",
         error.InvalidServer => "Enter an HTTPS server address without a query or embedded credentials.",

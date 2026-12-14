@@ -6,7 +6,7 @@ Apps, folders, abbreviations, math & unit conversions, system commands, and comp
 
 <p align="center">Forked from <a href="https://github.com/justrach/nanolight">justrach/nanolight</a> and maintained by <a href="https://github.com/enzimo">Enzimo</a>.</p>
 
-<p align="center"><img src="docs/images/nanolight.jpg" alt="Keyspark's panel has found Safari from &quot;saf&quot;" width="760"></p>
+<p align="center"><img src="docs/images/keyspark.jpg" alt="Keyspark's panel has found Safari from &quot;saf&quot;" width="760"></p>
 
 ## What it does
 
@@ -31,7 +31,7 @@ Apps, folders, abbreviations, math & unit conversions, system commands, and comp
 
 ## Sync across computers (optional)
 
-Off until you turn it on, and routed only through a sync server you run yourself (`server/nanolight_sync.py`, one Python file with zero dependencies). Syncs only the launcher shortcut, Google suggestions preference, and app launch counts; local folder paths, local file usage counts, abbreviations, and native integration credentials never leave your computer. See [`server/README.md`](server/README.md).
+Off until you turn it on, and routed only through a sync server you run yourself (`server/keyspark_sync.py`, one Python file with zero dependencies). Syncs only the launcher shortcut, Google suggestions preference, and app launch counts; local folder paths, local file usage counts, abbreviations, and native integration credentials never leave your computer. See [`server/README.md`](server/README.md).
 
 ## Build
 
@@ -43,7 +43,7 @@ zig build run       # build and open directly
 zig build app       # zig-out/Keyspark.app, for /Applications
 VERSION=0.3.0 sh macos/package.sh   # Mac release: signed app, disk image, update zip, manifest.json
 VERSION=0.3.0 sh pc/package.sh      # Windows zip and Linux tarballs
-python3 server/test_nanolight_sync.py   # optional sync server tests
+python3 server/test_keyspark_sync.py    # optional sync server tests
 ```
 
 See [QUICKSTART.md](QUICKSTART.md), [AGENTS.md](AGENTS.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for setup, Git hooks, and personal-details hygiene checks.

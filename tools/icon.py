@@ -1,4 +1,4 @@
-"""Nanolight's icon, after the Bauhaus: a magnifier made of a circle, a ring
+"""Keyspark's icon, after the Bauhaus: a magnifier made of a circle, a ring
 and a bar, in the primaries on cream, on Apple's macOS icon grid (an
 824-pixel tile in 1024) with a soft shadow under the tile.
 

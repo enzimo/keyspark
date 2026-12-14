@@ -27,7 +27,7 @@ python3 scripts/check_personal_details.py
 
 ## Common Variants
 ```sh
-python3 server/test_nanolight_sync.py    # test the optional private sync server
-zig build bench                          # run ranking benchmarks (after performance port)
+python3 server/test_keyspark_sync.py     # test the optional private sync server
+zig build bench                          # run ranking benchmarks
 VERSION=0.3.0 sh macos/package.sh        # build signed Mac app and DMG
 ```

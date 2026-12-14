@@ -28,7 +28,7 @@ Workers run away from the UI thread. Escape cancels outstanding searches and sta
 
 ## Verification
 
-`zig build test` checks the registry, forms, confirmations, vault locking, stale completions, independent vault fixtures, authentication failures, KDF limits, Messages database access and Foundation attributed-text archives. Run `NANOLIGHT_NATIVE_NETWORK=1 zig build test` to include public GitHub and GIF search/download checks; this opt-in test does not read stored account credentials.
+`zig build test` checks the registry, forms, confirmations, vault locking, stale completions, independent vault fixtures, authentication failures, KDF limits, Messages database access and Foundation attributed-text archives. Run `KEYSPARK_NATIVE_NETWORK=1 zig build test` to include public GitHub and GIF search/download checks; this opt-in test does not read stored account credentials.
 
 Authenticated requests and reading/writing personal Notes, Reminders, Music and Messages are not exercised automatically. Validate those after granting permissions on your Mac. The test installer is ad hoc signed; macOS may require Open from its context menu on first launch.
 

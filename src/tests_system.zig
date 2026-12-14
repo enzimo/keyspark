@@ -239,7 +239,7 @@ fn shot(t: *ui.Tester, s: *view.Nanolight, path: []const u8) !void {
 }
 
 test "stills of a command's row and its question, dark and light" {
-    const dir = std.c.getenv("NANOLIGHT_SYSTEM_SHOTS") orelse return error.SkipZigTest;
+    const dir = std.c.getenv("KEYSPARK_SYSTEM_SHOTS") orelse return error.SkipZigTest;
     const gpa = std.testing.allocator;
     system.reset();
     defer system.reset();

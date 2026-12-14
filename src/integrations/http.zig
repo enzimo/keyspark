@@ -77,7 +77,7 @@ pub fn request(a: std.mem.Allocator, url: []const u8, method: []const u8, body: 
     const req = objc.msg(objc.Object, objc.class("NSMutableURLRequest"), "requestWithURL:", .{u});
     objc.msg(void, req, "setHTTPMethod:", .{objc.nsString(method)});
     objc.msg(void, req, "setTimeoutInterval:", .{@as(f64, 15)});
-    objc.msg(void, req, "setValue:forHTTPHeaderField:", .{ objc.nsString("Nanolight/native (https://github.com/justrach/nanolight)"), objc.nsString("User-Agent") });
+    objc.msg(void, req, "setValue:forHTTPHeaderField:", .{ objc.nsString("Keyspark/native (https://github.com/enzimo/keyspark)"), objc.nsString("User-Agent") });
     for (headers) |h| {
         if (std.mem.indexOfAny(u8, h.value, "\r\n") != null) return error.InvalidCredential;
         objc.msg(void, req, "setValue:forHTTPHeaderField:", .{ objc.nsString(h.value), objc.nsString(h.name) });

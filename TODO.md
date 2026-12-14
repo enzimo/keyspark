@@ -6,4 +6,4 @@
 
 ## Deferred Work
 - **Custom app icon for Keyspark**: Currently reuses the existing icon pipeline (`tools/icon.py` / `macos/AppIcon.icns`). Revisit if a distinct Keyspark mark is desired.
-- **Self-updater feed URL**: Upstream's signed updater points at `justrach/nanolight` releases. Re-point or disable until `enzimo/keyspark` publishes signed release manifests.
+- **Signed release manifests for self-updater**: `src/main.zig` points the updater at `enzimo/keyspark` releases. Configure Apple Developer ID signing and notarization secrets when ready to publish signed release manifests.

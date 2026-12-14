@@ -35,7 +35,7 @@ pub fn run(a: std.mem.Allocator, input: t.Input) !t.Output {
         const r = try c.request(a, input.id, "GET", "", &.{});
         if (r.status != 200) return error.ServiceRejectedRequest;
         if (r.bytes.len < 6 or (!std.mem.startsWith(u8, r.bytes, "GIF87a") and !std.mem.startsWith(u8, r.bytes, "GIF89a"))) return error.NotAGif;
-        const cache = try @import("nanoui").path(a, .cache, "Nanolight");
+        const cache = try @import("nanoui").path(a, .cache, "Keyspark");
         return .{ .file = try cacheFile(a, cache, r.bytes, input) };
     }
     const key = if (input.allow_credentials) c.secret(a, .gifs, "key") else "";

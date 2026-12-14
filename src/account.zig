@@ -1,5 +1,5 @@
 //! Syncing settings (settings.zig) between a person's computers through a
-//! sync server of their own (server/nanolight_sync.py). Optional: nothing
+//! sync server of their own (server/keyspark_sync.py). Optional: nothing
 //! leaves the computer until a server's address is typed in Settings and
 //! the sign-in is approved there; signing out stops it.
 //!

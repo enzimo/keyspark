@@ -1,5 +1,5 @@
 """The sync server over real HTTP: signing in, approving, syncing with
-conditional writes, revoking. `python3 server/test_nanolight_sync.py`."""
+conditional writes, revoking. `python3 server/test_keyspark_sync.py`."""
 import json
 import os
 import subprocess
@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import nanolight_sync as ns  # noqa: E402
+import keyspark_sync as ks  # noqa: E402
 
 PASSWORD = "correct horse battery"
 
@@ -61,7 +61,7 @@ class Client:
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
-        self.httpd = ns.make_server(self.dir.name, PASSWORD, "127.0.0.1", 0, None, "Home Server")
+        self.httpd = ks.make_server(self.dir.name, PASSWORD, "127.0.0.1", 0, None, "Home Server")
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -76,7 +76,7 @@ class ServerTest(unittest.TestCase):
         status, poll = c.call("POST", "/v1/device/poll", {"device_code": "x" * 64})
         self.assertEqual(poll["status"], "expired")
         start, poll = c.sign_in()
-        # What Nanolight checks: a 64-character code, a link on this server.
+        # What Keyspark checks: a 64-character code, a link on this server.
         self.assertEqual(len(start["device_code"]), 64)
         self.assertTrue(start["verification_uri_complete"].startswith(self.base + "/approve?code="))
         self.assertEqual(poll["status"], "ok")
@@ -150,7 +150,7 @@ class ServerTest(unittest.TestCase):
         a.call("POST", "/v1/sync/nanolight", {"records": [{"id": "settings", "body": "kept", "base_version": 0}]})
         self.httpd.shutdown()
         self.httpd.server_close()
-        self.httpd = ns.make_server(self.dir.name, PASSWORD, "127.0.0.1", 0, None, "Home Server")
+        self.httpd = ks.make_server(self.dir.name, PASSWORD, "127.0.0.1", 0, None, "Home Server")
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         a.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         status, page = a.call("GET", "/v1/sync/nanolight")
@@ -168,7 +168,7 @@ class ServerTest(unittest.TestCase):
         b = Client(self.base)
         b.sign_in()
         self.assertEqual(b.call("GET", "/v1/sync/nanolight")[0], 200)
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nanolight_sync.py")
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keyspark_sync.py")
         out = subprocess.run([sys.executable, "-I", script, "--data", self.dir.name, "devices"], capture_output=True, text=True, check=True).stdout
         self.assertIn("Test Mac", out)
         subprocess.run([sys.executable, "-I", script, "--data", self.dir.name, "revoke", "all"], capture_output=True, check=True)

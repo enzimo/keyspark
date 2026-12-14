@@ -71,7 +71,7 @@ fn env(name: [*:0]const u8) ?[]const u8 {
 /// Why no key can be taken here: on Wayland, or without a display.
 pub fn unavailable() ?[]const u8 {
     if (std.mem.eql(u8, env("XDG_SESSION_TYPE") orelse "", "wayland") or env("DISPLAY") == null)
-        return "Wayland gives no app a key of its own: in your desktop's keyboard settings, add a shortcut that runs \"nanolight --toggle\".";
+        return "Wayland gives no app a key of its own: in your desktop's keyboard settings, add a shortcut that runs \"keyspark --toggle\".";
     return null;
 }
 

@@ -1,8 +1,8 @@
-//! What Nanolight syncs between a person's Macs, as one record: the key
+//! What Keyspark syncs between a person's Macs, as one record: the key
 //! that opens it, whether Google's suggestions are on, and how often each
 //! app was opened (what an empty panel suggests). JSON, so the server keeps
 //! it as it came (the sync server's record `settings` in its `nanolight`
-//! collection: server/nanolight_sync.py, account.zig).
+//! collection: server/keyspark_sync.py, account.zig).
 //!
 //! Two Macs merge, never overwrite: the key and the suggestions go with
 //! whichever Mac changed them last (`at`), and each app keeps the higher

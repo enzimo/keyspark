@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Nanolight's sync server: a small private server of your own that keeps
-Nanolight's settings record and lets each of your computers sign in to it.
+"""Keyspark's sync server: a small private server of your own that keeps
+Keyspark's settings record and lets each of your computers sign in to it.
 
 Python 3.9 or later, the standard library alone. One file, one JSON state
 file. Run it where your computers can reach it (your network, a VPS, a
 Tailscale node), preferably behind HTTPS:
 
-    NANOLIGHT_SYNC_PASSWORD='a long passphrase' \\
-        python3 nanolight_sync.py serve --data ~/.nanolight-sync \\
+    KEYSPARK_SYNC_PASSWORD='a long passphrase' \\
+        python3 keyspark_sync.py serve --data ~/.keyspark-sync \\
         --host 0.0.0.0 --port 8787 --public-url https://sync.example.com
 
-In Nanolight's Settings, type the server's address and choose Connect. Your
+In Keyspark's Settings, type the server's address and choose Connect. Your
 browser opens this server's approval page, where the password above lets
 that computer in. See server/README.md.
 
-Endpoints (what Nanolight's src/account.zig speaks):
+Endpoints (what Keyspark's src/account.zig speaks):
 
     POST /v1/device/start   {"device_label"}  -> device_code, approval link
     POST /v1/device/poll    {"device_code"}   -> pending | ok + api_key | expired | denied
@@ -92,7 +92,7 @@ class Store:
         with open(self.path, "r", encoding="utf-8") as f:
             loaded = json.load(f)
         if not isinstance(loaded, dict):
-            raise ValueError(f"{self.path}: not a Nanolight sync state file")
+            raise ValueError(f"{self.path}: not a Keyspark sync state file")
         self.state["keys"] = dict(loaded.get("keys") or {})
         self.state["records"] = dict(loaded.get("records") or {})
         self.seen = m
@@ -139,7 +139,7 @@ class Server:
             user_code = f"{user_code[:4]}-{user_code[4:]}"
             self.pending[device_code] = {
                 "user_code": user_code,
-                "label": label[:64] or "Nanolight",
+                "label": label[:64] or "Keyspark",
                 "expires": now() + DEVICE_TTL,
                 "status": "pending",
                 "api_key": None,
@@ -333,7 +333,7 @@ def page(title: str, body: str) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "NanolightSync/1"
+    server_version = "KeysparkSync/1"
     sync: Server  # set on the class by make_server
 
     # Quiet, one line per request, never a query string (it holds codes).
@@ -428,12 +428,12 @@ class Handler(BaseHTTPRequestHandler):
     def _approve_page(self, code: str) -> None:
         found = self.sync.find_pending(code)
         if found is None:
-            body = "<h1>This sign-in has expired</h1><p>Choose Connect in Nanolight's Settings again.</p>"
-            return self._send(HTTPStatus.NOT_FOUND, page("Nanolight Sync", body), "text/html; charset=utf-8")
+            body = "<h1>This sign-in has expired</h1><p>Choose Connect in Keyspark's Settings again.</p>"
+            return self._send(HTTPStatus.NOT_FOUND, page("Keyspark Sync", body), "text/html; charset=utf-8")
         _, p = found
         body = (
             f"<h1>Let “{html.escape(p['label'])}” sync with {html.escape(self.sync.name)}?</h1>"
-            f"<p>Check that Nanolight shows the same code: <code>{html.escape(p['user_code'])}</code></p>"
+            f"<p>Check that Keyspark shows the same code: <code>{html.escape(p['user_code'])}</code></p>"
             '<form method="post" action="/approve">'
             f'<input type="hidden" name="code" value="{html.escape(p["user_code"])}">'
             '<label>Server password<input type="password" name="password" autocomplete="current-password" autofocus required></label>'
@@ -442,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
             "</form>"
             '<p class="note">The computer gets a key of its own; it can sign out, or you can revoke it on the server.</p>'
         )
-        self._send(HTTPStatus.OK, page("Nanolight Sync", body), "text/html; charset=utf-8")
+        self._send(HTTPStatus.OK, page("Keyspark Sync", body), "text/html; charset=utf-8")
 
     def _approve_post(self) -> None:
         form = parse_qs(self._body().decode("utf-8", "replace"))
@@ -453,19 +453,19 @@ class Handler(BaseHTTPRequestHandler):
         if result == "wrong":
             return self._approve_page_wrong(code)
         text = {
-            "approved": "<h1>Approved</h1><p>Nanolight is syncing. You can close this page.</p>",
+            "approved": "<h1>Approved</h1><p>Keyspark is syncing. You can close this page.</p>",
             "denied": "<h1>Denied</h1><p>That computer was not let in.</p>",
-            "gone": "<h1>This sign-in has expired</h1><p>Choose Connect in Nanolight's Settings again.</p>",
+            "gone": "<h1>This sign-in has expired</h1><p>Choose Connect in Keyspark's Settings again.</p>",
         }[result]
         status = HTTPStatus.OK if result in ("approved", "denied") else HTTPStatus.NOT_FOUND
-        self._send(status, page("Nanolight Sync", text), "text/html; charset=utf-8")
+        self._send(status, page("Keyspark Sync", text), "text/html; charset=utf-8")
 
     def _approve_page_wrong(self, code: str) -> None:
         body = (
             "<h1>Wrong password</h1>"
             f'<p><a href="/approve?code={html.escape(code)}">Try again</a></p>'
         )
-        self._send(HTTPStatus.FORBIDDEN, page("Nanolight Sync", body), "text/html; charset=utf-8")
+        self._send(HTTPStatus.FORBIDDEN, page("Keyspark Sync", body), "text/html; charset=utf-8")
 
 
 def make_server(data: str, password: str, host: str, port: int, public_url: str | None, name: str) -> ThreadingHTTPServer:
@@ -485,16 +485,16 @@ def read_password(args: argparse.Namespace) -> str:
         with open(args.password_file, "r", encoding="utf-8") as f:
             pw = f.read().strip()
     else:
-        pw = os.environ.get("NANOLIGHT_SYNC_PASSWORD", "")
+        pw = os.environ.get("KEYSPARK_SYNC_PASSWORD") or os.environ.get("NANOLIGHT_SYNC_PASSWORD", "")
     if len(pw) < 8:
-        sys.exit("Set a password of 8 characters or more: NANOLIGHT_SYNC_PASSWORD, or --password-file.")
+        sys.exit("Set a password of 8 characters or more: KEYSPARK_SYNC_PASSWORD, or --password-file.")
     return pw
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
     httpd = make_server(args.data, read_password(args), args.host, args.port, args.public_url, args.name)
     url = httpd.RequestHandlerClass.sync.public_url  # type: ignore[attr-defined]
-    print(f"Nanolight sync server on {args.host}:{httpd.server_address[1]}; approval pages at {url}", flush=True)
+    print(f"Keyspark sync server on {args.host}:{httpd.server_address[1]}; approval pages at {url}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -527,15 +527,15 @@ def cmd_revoke(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Nanolight's private sync server")
-    p.add_argument("--data", default=os.path.expanduser("~/.nanolight-sync"), help="folder for state.json (default ~/.nanolight-sync)")
+    p = argparse.ArgumentParser(description="Keyspark's private sync server")
+    p.add_argument("--data", default=os.path.expanduser("~/.keyspark-sync"), help="folder for state.json (default ~/.keyspark-sync)")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="run the server")
     s.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 for every interface)")
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--public-url", help="the address computers reach it at, for approval links (e.g. https://sync.example.com)")
-    s.add_argument("--name", default="Nanolight Sync", help="what Nanolight shows it as")
-    s.add_argument("--password-file", help="file holding the approval password (else $NANOLIGHT_SYNC_PASSWORD)")
+    s.add_argument("--name", default="Keyspark Sync", help="what Keyspark shows it as")
+    s.add_argument("--password-file", help="file holding the approval password (else $KEYSPARK_SYNC_PASSWORD)")
     s.set_defaults(func=cmd_serve)
     d = sub.add_parser("devices", help="list the signed-in computers")
     d.set_defaults(func=cmd_devices)

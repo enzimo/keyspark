@@ -24,8 +24,8 @@ jobs:
       # The tests for Windows compile (no Windows runner runs them here).
       - run: zig build test-bin -Dtarget=x86_64-windows-gnu --prefix zig-out/windows-tests
       - run: zig build film promo
-      # The private sync server (server/nanolight_sync.py).
-      - run: python3 -I server/test_nanolight_sync.py
+      # The private sync server (server/keyspark_sync.py).
+      - run: python3 -I server/test_keyspark_sync.py
 
   # The tests on Linux, where they draw with nanoui's own text and renderer.
   linux:

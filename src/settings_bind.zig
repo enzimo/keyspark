@@ -135,7 +135,7 @@ fn addFolders(ctx: *anyopaque) void {
     const picked = nanoui.dialog.open(live.app.gpa, .{
         .title = "Folders to Search",
         .button = "Add Folders",
-        .message = "Choose folders whose contents Nanolight should search, up to two levels deep.",
+        .message = "Choose folders whose contents Keyspark should search, up to two levels deep.",
         .files = false,
         .directories = true,
         .multiple = true,

@@ -1,4 +1,4 @@
-//! Nanolight's typeface: Nanosans 0.0.3, Geist with softened corners
+//! Keyspark's typeface: Nanosans 0.0.3, Geist with softened corners
 //! (github.com/justrach/nanofont; SIL Open Font License 1.1, src/fonts/OFL.txt).
 //! Its four upright weights are in the binary, registered for this process
 //! alone; what it has no glyph for (⌘ ⌥ ⌃ ⌫) comes from the system's fonts,
@@ -22,7 +22,7 @@ var registered = false;
 pub fn register() void {
     if (registered) return;
     registered = true;
-    for (faces) |f| if (!ui.registerFont(f)) std.log.warn("nanolight: a Nanosans face didn't register", .{});
+    for (faces) |f| if (!ui.registerFont(f)) std.log.warn("keyspark: a Nanosans face didn't register", .{});
 }
 
 /// `t` in Nanosans, unless it names a font of its own (Linux's theme.json).

@@ -96,7 +96,7 @@ test "Bitwarden API sign-in includes required device identity and escaped creden
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const body = try @import("integrations/bitwarden.zig").tokenBody(arena.allocator(), "user.test", "a&b+c", "synthetic-device");
-    for ([_][]const u8{ "grant_type=client_credentials", "scope=api", "deviceType=7", "deviceIdentifier=synthetic-device", "deviceName=Nanolight", "client_secret=a%26b%2Bc" }) |required| try testing.expect(std.mem.indexOf(u8, body, required) != null);
+    for ([_][]const u8{ "grant_type=client_credentials", "scope=api", "deviceType=7", "deviceIdentifier=synthetic-device", "deviceName=Keyspark", "client_secret=a%26b%2Bc" }) |required| try testing.expect(std.mem.indexOf(u8, body, required) != null);
 }
 test "Messages searches a synthetic database read-only with bound queries" {
     if (!c.mac) return error.SkipZigTest;
@@ -158,7 +158,7 @@ test "Messages decodes Foundation attributed-string archives without deserializi
     }
 }
 test "public native integrations use system HTTP without an interpreter" {
-    if (!c.mac or std.c.getenv("NANOLIGHT_NATIVE_NETWORK") == null) return error.SkipZigTest;
+    if (!c.mac or (std.c.getenv("KEYSPARK_NATIVE_NETWORK") == null and std.c.getenv("NANOLIGHT_NATIVE_NETWORK") == null)) return error.SkipZigTest;
     @import("integrations/http.zig").prepare();
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

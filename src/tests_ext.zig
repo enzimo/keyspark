@@ -85,7 +85,7 @@ test "a script's output shows every line, and Escape gives the search its keys b
         t.settle(0.2);
     }
     t.settle(1);
-    if (std.c.getenv("NANOLIGHT_SHOT")) |p| try t.screenshot(std.mem.span(p));
+    if (std.c.getenv("KEYSPARK_SHOT")) |p| try t.screenshot(std.mem.span(p));
     try std.testing.expect(t.hasText("Linux 6.17 on x86_64"));
     try std.testing.expect(t.hasText("Up: 3 min"));
     try std.testing.expect(t.hasText("/dev/vda1 10G 2G"));
@@ -182,7 +182,7 @@ test "a compact script's last line, as the detail's heading" {
     try t.init(gpa, .init(&s, view.Nanolight.view), .{ .width = view.width, .height = view.max_height, .dark = true });
     defer t.deinit();
     t.settle(1);
-    if (std.c.getenv("NANOLIGHT_SHOT2")) |p| try t.screenshot(std.mem.span(p));
+    if (std.c.getenv("KEYSPARK_SHOT2")) |p| try t.screenshot(std.mem.span(p));
     try std.testing.expect(t.hasText("Hello, Rach - from a script"));
 }
 
@@ -224,7 +224,7 @@ test "a command's confirmation: Return says yes, Escape no" {
     try t.init(gpa, .init(&s, view.Nanolight.view), .{ .width = view.width, .height = view.max_height, .dark = true });
     defer t.deinit();
     t.settle(1);
-    if (std.c.getenv("NANOLIGHT_SHOT3")) |p| try t.screenshot(std.mem.span(p));
+    if (std.c.getenv("KEYSPARK_SHOT3")) |p| try t.screenshot(std.mem.span(p));
     try std.testing.expect(t.hasText("Clear the history?"));
     try std.testing.expect(t.hasText("It can't be undone."));
     try std.testing.expect(t.hasText("Cancel"));

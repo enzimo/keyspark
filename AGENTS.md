@@ -127,7 +127,7 @@ For each change, define a verification plan that matches that strategy. Generate
 
 ### Testing strategy
 - Primary verification is `zig build test` (which runs unit tests, ranking parity checks, calculator/units/carry/system-command tests, folder/navigation/abbreviation tests, native integration fixture tests, and `nanoui.Tester` panel interaction tests).
-- Also run `python3 server/test_nanolight_sync.py` when changing `server/`, `python3 -m unittest discover -s tests -p "test_check_personal_details.py"` and `python3 scripts/check_personal_details.py` before pushes, and `zig build app` when changing macOS bundling or signing.
+- Also run `python3 server/test_keyspark_sync.py` when changing `server/`, `python3 -m unittest discover -s tests -p "test_check_personal_details.py"` and `python3 scripts/check_personal_details.py` before pushes, and `zig build app` when changing macOS bundling or signing.
 
 ### Code preferences
 - Follow Zig idioms used across `src/`: short focused files, explicit error handling, allocation-free hot paths, and deterministic unit tests.
