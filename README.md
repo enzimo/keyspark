@@ -27,7 +27,7 @@ Apps, folders, abbreviations, math & unit conversions, system commands, and comp
 - **Raycast script commands** ([raycast/script-commands](https://github.com/raycast/script-commands), MIT): drop any `@raycast.*` script in the Script Commands folder (`~/Library/Application Support/Keyspark/script-commands`) and Keyspark runs it directly.
 - **App shortcuts** (Mac): assign any app its own global shortcut (e.g., `⌃⌘W`) in Settings → **Add App Shortcut…**.
 - **Settings in the panel**: `⌘,` (`Ctrl+,` on PC), the gear icon, or type `settings`.
-- **Upgrading from Nanolight**: on first macOS launch, Keyspark automatically migrates existing `dev.nanoui.nanolight` preferences (shortcuts, app keys, learned and manual abbreviations, folders, and launch counts) into `com.enzimo.keyspark`.
+- **Upgrading from Nanolight**: on startup, Keyspark automatically migrates existing `dev.nanoui.nanolight` defaults and legacy `nanolight.*` keys (shortcuts, app keys, learned and manual abbreviations, folders, launch counts, and toggles) to `keyspark.*` keys in `com.enzimo.keyspark`.
 
 ## Sync across computers (optional)
 
@@ -41,8 +41,8 @@ Requires Zig 0.17.0 and Xcode or Command Line Tools (macOS 14+).
 zig build test      # unit, ranking, calculator/units/carry, system commands, folder/nav, native, and panel tests
 zig build run       # build and open directly
 zig build app       # zig-out/Keyspark.app, for /Applications
-VERSION=0.3.0 sh macos/package.sh   # Mac release: signed app, disk image, update zip, manifest.json
-VERSION=0.3.0 sh pc/package.sh      # Windows zip and Linux tarballs
+VERSION=0.3.1 sh macos/package.sh   # Mac release: signed app, disk image, update zip, manifest.json
+VERSION=0.3.1 sh pc/package.sh      # Windows zip and Linux tarballs
 python3 server/test_keyspark_sync.py    # optional sync server tests
 ```
 
@@ -64,7 +64,7 @@ See [QUICKSTART.md](QUICKSTART.md), [AGENTS.md](AGENTS.md), and [CONTRIBUTING.md
 | `src/native_commands.zig`, `src/integrations/` | Compiled-in Zig integrations and Bitwarden vault cryptography |
 | `src/command_model.zig`, `src/command_view.zig`, `src/command_live.zig` | Command lists, details, forms, confirmations, and runners |
 | `src/script_commands.zig`, `src/script_run.zig` | Raycast script commands run in Zig |
-| `src/settings.zig`, `src/settings_*.zig`, `src/account*.zig`, `server/` | In-panel Settings and optional self-hosted sync |
+| `src/prefs.zig`, `src/settings.zig`, `src/settings_*.zig`, `src/account*.zig`, `server/` | Centralized `keyspark.*` preference keys, legacy migration, in-panel Settings, and optional self-hosted sync |
 | `src/hotkey*.zig`, `src/app_keys.zig`, `src/login.zig`, `src/single*.zig`, `src/keychain*.zig` | Platform hotkeys, app shortcuts, login item, single-instance, Keychain |
 
 ## License

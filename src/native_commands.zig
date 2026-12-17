@@ -7,6 +7,7 @@ const Ext = @import("command_view.zig").Ext;
 pub const types = @import("integrations/types.zig");
 const t = types;
 const c = @import("integrations/common.zig");
+const prefs = @import("prefs.zig");
 const mem = std.heap.smp_allocator;
 pub const prefix = "native:";
 pub const manage_path = "native:integrations";
@@ -16,8 +17,9 @@ pub fn scan(ix: *@import("apps.zig").Index, kv: nanoui.kv.Store) void {
     var arena = std.heap.ArenaAllocator.init(mem);
     defer arena.deinit();
     const a = arena.allocator();
+    var key_buf: [64]u8 = undefined;
     for (t.commands) |command| {
-        const key = std.fmt.allocPrint(a, "nanolight.native.{s}.enabled", .{@tagName(command.provider)}) catch continue;
+        const key = prefs.nativeEnabledBuf(&key_buf, command.provider) catch continue;
         const enabled = kv.get(a, key) catch null;
         if (enabled != null and std.mem.eql(u8, enabled.?, "0")) continue;
         const path = std.fmt.allocPrint(a, "{s}{s}:{s}", .{ prefix, @tagName(command.provider), @tagName(command.operation) }) catch continue;
@@ -334,7 +336,7 @@ pub const Runner = struct {
         var fields: std.ArrayList(model.Field) = .empty;
         if (r.form == .manage) {
             inline for (@typeInfo(t.Provider).@"enum".field_names, 0..) |p, i| {
-                const key = "nanolight.native." ++ p ++ ".enabled";
+                const key = prefs.nativeEnabled(p);
                 const value = r.kv.get(a, key) catch null;
                 r.enabled[i] = value == null or !std.mem.eql(u8, value.?, "0");
                 fields.append(a, .{ .id = std.fmt.allocPrint(a, "n{d}:{d}", .{ r.form_serial, i }) catch "", .type = "checkbox", .title = (@as(t.Provider, @fromBackingInt(@intCast(i)))).title(), .value = .{ .bool = r.enabled[i] } }) catch {};
@@ -366,7 +368,7 @@ pub const Runner = struct {
     fn submit(r: *Runner) void {
         if (r.form == .manage) {
             inline for (@typeInfo(t.Provider).@"enum".field_names, 0..) |p, i| {
-                r.kv.set("nanolight.native." ++ p ++ ".enabled", if (r.enabled[i]) "1" else "0") catch {
+                r.kv.set(prefs.nativeEnabled(p), if (r.enabled[i]) "1" else "0") catch {
                     r.errorView("The integration selection could not be saved");
                     return;
                 };

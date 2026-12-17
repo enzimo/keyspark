@@ -6,9 +6,10 @@
 const std = @import("std");
 const nanoui = @import("nanoui");
 const Choice = @import("shortcut.zig").Choice;
+const prefs = @import("prefs.zig");
 
 pub const max = 24;
-const store_key = "nanolight.app_keys";
+const store_key = prefs.app_keys;
 
 pub const Binding = struct {
     choice: Choice,

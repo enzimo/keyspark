@@ -17,7 +17,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const os = target.result.os.tag;
     const nanoui = b.dependency("nanoui", .{ .target = target, .optimize = optimize }).module("nanoui");
-    const version = b.option([]const u8, "version", "Keyspark's version, as the app shows it (release builds)") orelse "0.3.0";
+    const version = b.option([]const u8, "version", "Keyspark's version, as the app shows it (release builds)") orelse "0.3.1";
     // The version, for `--version` and the updater off the Mac (no bundle there).
     const opts = b.addOptions();
     opts.addOption([]const u8, "version", version);
@@ -130,6 +130,9 @@ pub fn infoPlist(b: *std.Build, version: []const u8) []const u8 {
         \\  <key>NSPrincipalClass</key><string>NSApplication</string>
         \\  <key>NSHighResolutionCapable</key><true/>
         \\  <key>NSAppleEventsUsageDescription</key><string>Keyspark uses automation to work with Notes, Music and Messages.</string>
+        \\  <key>NSDesktopFolderUsageDescription</key><string>Keyspark searches files and folders on your Desktop when you add it in Settings.</string>
+        \\  <key>NSDocumentsFolderUsageDescription</key><string>Keyspark searches files and folders in your Documents folder when you add it in Settings.</string>
+        \\  <key>NSDownloadsFolderUsageDescription</key><string>Keyspark searches files and folders in your Downloads folder when you add it in Settings.</string>
         \\  <key>NSRemindersFullAccessUsageDescription</key><string>Keyspark searches and manages your reminders after you allow access.</string>
         \\  <key>NSRemindersUsageDescription</key><string>Keyspark searches and manages your reminders after you allow access.</string>
         \\  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

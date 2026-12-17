@@ -36,12 +36,13 @@ const Bound = @import("settings_host.zig").Bound;
 const rc = @import("command_live.zig");
 const Settings = @import("settings.zig").Settings;
 const font = @import("font.zig");
+const prefs = @import("prefs.zig");
 
-const suggest_key = "nanolight.suggest";
+const suggest_key = prefs.suggest;
 /// "1": Return opens searches in the browser (issue #10).
-const searches_out_key = "nanolight.searches_out";
+const searches_out_key = prefs.searches_out;
 /// "0": no menu bar icon (issue #8).
-const menu_bar_key = "nanolight.menu_bar";
+const menu_bar_key = prefs.menu_bar;
 
 pub fn applyChoice(ctx: *anyopaque, choice: shortcut.Choice) void {
     Live.apply(ctx, choice);
@@ -64,9 +65,9 @@ pub fn unbindApp(ctx: *anyopaque, i: usize) void {
 }
 /// The version 0.1.6 and before left when they restarted into an update
 /// themselves (nanoui's updater does it now, `autoRestart`).
-pub const updated_key = "nanolight.updated";
+pub const updated_key = prefs.updated;
 /// When this Mac last changed its key or suggestions (settings.zig's `at`).
-const sync_at_key = "nanolight.sync.at";
+const sync_at_key = prefs.sync_at;
 
 /// The app around the panel: its window, shown and hidden (panel_mac.zig,
 /// panel_pc.zig), its key, its menu, its updates and its account.
@@ -109,6 +110,7 @@ pub const Live = struct {
     folders: @import("folders.zig").Folders = .{},
     folder_scan: @import("folder_scan.zig").Scanner = .{},
     folder_note: []const u8 = "",
+    picking_folders: bool = false,
     browse_folders: @import("folders.zig").Folders = .{},
     browse_scan: @import("folder_scan.zig").Scanner = .{ .depth = 1 },
     alias_note: []const u8 = "",
@@ -661,8 +663,8 @@ extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int
 
 /// One-time macOS migration from the legacy `dev.nanoui.nanolight` defaults
 /// domain so existing shortcuts, abbreviations, folders, and launch counts
-/// carry over seamlessly to Keyspark (`com.enzimo.keyspark`).
-fn migrateLegacyPrefs(kv: nanoui.kv.Store, gpa: std.mem.Allocator) void {
+/// carry over seamlessly to Keyspark (`com.enzimo.keyspark`) under `keyspark.*` keys.
+fn migrateLegacyPrefs(kv: nanoui.kv.Store) void {
     if (comptime !mac) return;
     if (shortcut.onboarded(kv)) return;
     const objc = nanoui.objc;
@@ -674,16 +676,14 @@ fn migrateLegacyPrefs(kv: nanoui.kv.Store, gpa: std.mem.Allocator) void {
     const keys = objc.msg(objc.Object, dict, "allKeys", .{});
     const count = objc.msg(objc.NSUInteger, keys, "count", .{});
     if (count == 0) return;
+    var key_buf: [128]u8 = undefined;
     for (0..count) |i| {
         const kobj = objc.msg(objc.Object, keys, "objectAtIndex:", .{@as(objc.NSUInteger, i)});
         if (objc.msg(objc.BOOL, kobj, "respondsToSelector:", .{objc.sel("UTF8String")}) == objc.NO) continue;
         const kptr = objc.msg(?[*:0]const u8, kobj, "UTF8String", .{}) orelse continue;
         const key = std.mem.span(kptr);
-        if (!std.mem.startsWith(u8, key, "nanolight.")) continue;
-        if (kv.get(gpa, key) catch null) |existing| {
-            gpa.free(existing);
-            continue;
-        }
+        const dest_key = prefs.mappedLegacyKey(&key_buf, key) orelse continue;
+        if (kv.has(dest_key)) continue;
         const vobj = objc.msg(?objc.Object, dict, "objectForKey:", .{kobj}) orelse continue;
         const sptr = if (objc.msg(objc.BOOL, vobj, "respondsToSelector:", .{objc.sel("UTF8String")}) != objc.NO)
             objc.msg(?[*:0]const u8, vobj, "UTF8String", .{}) orelse continue
@@ -691,7 +691,7 @@ fn migrateLegacyPrefs(kv: nanoui.kv.Store, gpa: std.mem.Allocator) void {
             const sv = objc.msg(?objc.Object, vobj, "stringValue", .{}) orelse continue;
             break :blk objc.msg(?[*:0]const u8, sv, "UTF8String", .{}) orelse continue;
         } else continue;
-        kv.set(key, std.mem.span(sptr)) catch {};
+        kv.set(dest_key, std.mem.span(sptr)) catch {};
     }
 }
 
@@ -727,7 +727,8 @@ pub fn main(init: std.process.Init) !void {
     var index: Index = .init(init.gpa);
     defer index.deinit();
     const kv = nanoui.kv.standard();
-    migrateLegacyPrefs(kv, init.gpa);
+    prefs.migrateStore(kv, init.gpa);
+    migrateLegacyPrefs(kv);
     var book: @import("abbreviations.zig").Book = .{ .gpa = init.gpa, .kv = kv };
     defer book.deinit();
     book.load();

@@ -4,10 +4,11 @@ const std = @import("std");
 const builtin = @import("builtin");
 const nanoui = @import("nanoui");
 const apps = @import("apps.zig");
+const prefs = @import("prefs.zig");
 
 pub const max = 32;
 pub const max_path = 4096;
-pub const store_key = "nanolight.folders";
+pub const store_key = prefs.folders;
 pub const default_roots = [_][]const u8{
     "/Applications",
     "/System/Applications",

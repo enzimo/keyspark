@@ -199,8 +199,9 @@ const ns_ctrl: u64 = 1 << 18;
 const ns_opt: u64 = 1 << 19;
 const ns_cmd: u64 = 1 << 20;
 const ns_mods: u64 = ns_shift | ns_ctrl | ns_opt | ns_cmd;
-const store_key = "nanolight.hotkey";
-const onboarded_key = "nanolight.onboarded";
+const prefs = @import("prefs.zig");
+const store_key = prefs.hotkey;
+const onboarded_key = prefs.onboarded;
 
 pub fn load(store: nanoui.kv.Store, gpa: std.mem.Allocator) Choice {
     const v = (store.get(gpa, store_key) catch null) orelse return .cmd_space;

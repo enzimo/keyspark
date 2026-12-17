@@ -21,7 +21,7 @@ test "native registry contains seven providers and commands are not applications
         try testing.expectEqual(@import("apps.zig").Kind.command, item.kind);
         try testing.expect(std.mem.startsWith(u8, item.path, "native:"));
     }
-    try kv.store().set("nanolight.native.github.enabled", "0");
+    try kv.store().set(@import("prefs.zig").nativeEnabled("github"), "0");
     var disabled = @import("apps.zig").Index.init(testing.allocator);
     defer disabled.deinit();
     native.scan(&disabled, kv.store());

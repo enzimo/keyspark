@@ -116,7 +116,7 @@ const min_len = 3;
 
 /// Times each was run, for the same lift opened apps get (search.zig).
 var launches: [all.len]u16 = @splat(0);
-const store_key = "nanolight.system";
+const store_key = @import("prefs.zig").system;
 
 /// The commands `query` asks for on this platform, best first, into
 /// `out`; how many.

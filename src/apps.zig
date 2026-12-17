@@ -458,8 +458,9 @@ pub const Index = struct {
     }
 };
 
-const store_key = "nanolight.launches";
-const local_store_key = "nanolight.local-launches";
+const prefs = @import("prefs.zig");
+const store_key = prefs.launches;
+const local_store_key = prefs.local_launches;
 
 /// Opens the Mac app at `path` without waiting for it: LaunchServices
 /// answers when the app has started, which can take seconds (an app

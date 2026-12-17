@@ -393,7 +393,7 @@ test "an explicit alias can select a second app copy without splitting its share
     ix.opened(ix.findPath(second).?, mem.store());
     try t.expectEqual(@as(u16, 1), ix.launches.items[ix.findPath(first).?]);
     try t.expectEqual(@as(u16, 1), ix.launches.items[ix.findPath(second).?]);
-    const shared = (try mem.store().get(t.allocator, "nanolight.launches")).?;
+    const shared = (try mem.store().get(t.allocator, @import("prefs.zig").launches)).?;
     defer t.allocator.free(shared);
     try t.expectEqualStrings("Helium\t1\n", shared);
     ix.launches.items[0] = 0;

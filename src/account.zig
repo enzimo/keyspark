@@ -17,6 +17,7 @@ const std = @import("std");
 const nanoui = @import("nanoui");
 const settings = @import("settings.zig");
 const keychain = @import("keychain.zig");
+const prefs = @import("prefs.zig");
 const Settings = settings.Settings;
 
 const service = "com.enzimo.keyspark";
@@ -24,13 +25,13 @@ const key_account = "sync";
 /// Where versions before the sync server kept their Codegraff key: taken
 /// out of the Keychain at launch.
 const legacy_key_account = "codegraff";
-const legacy_email_key = "nanolight.account.email";
+const legacy_email_key = prefs.legacy_account_email;
 /// The server's address, as typed in Settings ("https://sync.example.com").
-pub const server_key = "nanolight.sync.server";
-const name_key = "nanolight.account.name";
+pub const server_key = prefs.sync_server;
+const name_key = prefs.account_name;
 /// Set once this computer has synced with the server: from then on its own
 /// later choices win.
-const synced_key = "nanolight.account.synced";
+const synced_key = prefs.account_synced;
 const records_path = "/v1/sync/nanolight";
 const pull_every_s = 5 * 60;
 const push_after_ms = 2000;

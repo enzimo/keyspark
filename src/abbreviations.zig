@@ -4,8 +4,9 @@ const std = @import("std");
 const nanoui = @import("nanoui");
 const apps = @import("apps.zig");
 const search = @import("search.zig");
+const prefs = @import("prefs.zig");
 
-pub const store_key = "nanolight.abbreviations";
+pub const store_key = prefs.abbreviations;
 pub const max_entries = 512;
 pub const max_manual = 64;
 const max_choices = 8;

@@ -145,7 +145,7 @@ test "file counts use paths and never overwrite or enter shared app counts" {
     ix.opened(ix.findPath("/Other/Safari").?, mem.store());
     ix.opened(ix.findPath("/Other/Safari").?, mem.store());
     ix.opened(ix.findApp("Safari").?, mem.store());
-    const shared = (try mem.store().get(t.allocator, "nanolight.launches")).?;
+    const shared = (try mem.store().get(t.allocator, @import("prefs.zig").launches)).?;
     defer t.allocator.free(shared);
     try t.expectEqualStrings("Safari\t1\n", shared);
     var loaded: apps.Index = .init(t.allocator);
@@ -279,4 +279,78 @@ test "Settings adds and removes folder roots, and scrolls a full list within the
     }
     try t.expect(moved < folders.max + 20);
     try t.expect(s.height() <= view.max_height);
+}
+
+test "adding a custom Downloads folder saves under keyspark.folders, scans two levels deep, and matches downlo" {
+    const ui = nanoui.ui;
+    const prefs_mod = @import("prefs.zig");
+    try t.expectEqualStrings("keyspark.folders", folders.store_key);
+
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(t.io, "Downloads/Receipts/2026");
+    try write(tmp.dir, "Downloads/installer.dmg");
+    try write(tmp.dir, "Downloads/Receipts/order.pdf");
+    try write(tmp.dir, "Downloads/Receipts/2026/archive.zip");
+
+    var root_buf: [folders.max_path]u8 = undefined;
+    const root_len = try tmp.dir.realPath(t.io, &root_buf);
+    var dl_buf: [folders.max_path]u8 = undefined;
+    const dl_path = try std.fmt.bufPrint(&dl_buf, "{s}/Downloads", .{root_buf[0..root_len]});
+
+    // Migrating a legacy nanolight.folders empty list preserves it instead of falling back to defaults.
+    var mem: nanoui.kv.Memory = .{ .gpa = t.allocator };
+    defer mem.deinit();
+    try mem.store().set("nanolight.folders", "[]");
+    prefs_mod.migrateStore(mem.store(), t.allocator);
+    try t.expect(!mem.store().has("nanolight.folders"));
+    try t.expect(mem.store().has(prefs_mod.folders));
+    var paths: folders.Folders = .{};
+    paths.load(mem.store(), t.allocator, null);
+    try t.expectEqual(@as(usize, 0), paths.n);
+
+    // Add Downloads, persist under keyspark.folders, reload, and scan two levels deep.
+    try t.expectEqual(folders.Added.added, paths.add(t.io, dl_path));
+    try paths.save(mem.store(), t.allocator);
+    try t.expect(!mem.store().has("nanolight.folders"));
+    const saved = (try mem.store().get(t.allocator, prefs_mod.folders)).?;
+    defer t.allocator.free(saved);
+    try t.expect(std.mem.indexOf(u8, saved, "Downloads") != null);
+
+    var reloaded: folders.Folders = .{};
+    reloaded.load(mem.store(), t.allocator, null);
+    try t.expectEqual(@as(usize, 1), reloaded.n);
+    try t.expectEqualStrings(dl_path, reloaded.items[0].path());
+
+    var ix: apps.Index = .init(t.allocator);
+    defer ix.deinit();
+    var scan: folders.Scan = .{};
+    scan.run(&ix, t.io, &reloaded);
+    ix.sort();
+
+    try t.expect(ix.findPath(dl_path) != null);
+    try t.expect(ix.find("installer.dmg") != null);
+    try t.expect(ix.find("Receipts") != null);
+    try t.expect(ix.find("order.pdf") != null);
+    try t.expect(ix.find("2026") != null);
+    try t.expect(ix.find("archive.zip") == null);
+
+    for (0..ix.apps.items.len) |i| try ix.icons.put(t.allocator, @intCast(i), null);
+    var ui_prefs: tests.Prefs = .{};
+    ui_prefs.init();
+    var s: view.Nanolight = .{ .index = &ix, .suggest_on = false };
+    defer s.query.deinit();
+    s.host = ui_prefs.host();
+    s.reveal();
+    var tester: ui.Tester = undefined;
+    try tester.init(t.allocator, .init(&s, view.Nanolight.view), .{ .width = view.width, .height = view.max_height, .dark = true });
+    defer tester.deinit();
+
+    s.query.set("downlo");
+    s.rebuild();
+    tester.settle(1);
+    try t.expect(tester.hasText("Downloads"));
+    try t.expect(tester.hasText("Open Folder"));
+    tests.press(&tester, &.{.{ .command = .insert_newline }});
+    try t.expectEqualStrings(dl_path, ui_prefs.probe.opened[0..ui_prefs.probe.opened_len]);
 }

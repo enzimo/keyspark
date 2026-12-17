@@ -113,10 +113,10 @@ For each change, define a verification plan that matches that strategy. Generate
 - Built with Zig 0.17.0 and `nanoui`; keep the launcher fast, allocation-light on keystrokes, and dependency-free at runtime (no Node.js, npm, or external helper daemons).
 - Local-only data (folder roots, local file usage counts, learned and manual abbreviations, native integration tokens/vault secrets) must never be uploaded to the optional sync server.
 - Sensitive fields (such as Bitwarden master passwords and decrypted secrets) must be zeroized after use and never written to logs or unencrypted preference keys.
-- Preserve existing user preferences across renames or upgrades; migrate legacy `dev.nanoui.nanolight` defaults on first run rather than discarding shortcuts or abbreviations.
+- Preserve existing user preferences across renames or upgrades; store settings under `keyspark.*` keys (`src/prefs.zig`) and automatically migrate both legacy `dev.nanoui.nanolight` defaults and in-store `nanolight.*` keys on startup rather than discarding shortcuts, folders, or abbreviations.
 
 ### Architecture and boundaries
-- `src/main.zig` owns the native window lifecycle, hotkeys, menu bar item, sync wiring, and background runners.
+- `src/main.zig` and `src/prefs.zig` own the native window lifecycle, hotkeys, menu bar item, centralized `keyspark.*` preference keys and migration, sync wiring, and background runners.
 - `src/view.zig` and `src/results.zig` own the launcher panel UI and deterministic row ordering (apps, System Settings panes, folders/files, system commands, math/units/carry answers, suggestions, native & script commands).
 - `src/search.zig`, `src/apps.zig`, `src/folders.zig`, `src/folder_scan.zig`, `src/navigation.zig`, and `src/abbreviations.zig` own indexing, folder browsing, fuzzy ranking, and scoped abbreviation learning.
 - `src/native_commands.zig`, `src/integrations/`, `src/command_*.zig`, and `src/script_*.zig` own compiled-in Zig integrations and Raycast script commands.

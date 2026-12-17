@@ -23,6 +23,7 @@ test {
     _ = @import("suggest.zig");
     _ = @import("promo_camera.zig");
     _ = @import("settings.zig");
+    _ = @import("prefs.zig");
     _ = @import("apps.zig");
     _ = @import("shortcut.zig");
     _ = @import("command_model.zig");

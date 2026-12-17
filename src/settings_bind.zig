@@ -122,16 +122,37 @@ fn folderNote(ctx: *anyopaque) []const u8 {
 
 fn addFolders(ctx: *anyopaque) void {
     const live = l(ctx);
-    // This runs from an immediate-mode view: hide the launcher while the
-    // native modal picker owns focus, then show its Settings again.
+    if (live.picking_folders) return;
+    live.picking_folders = true;
+    // Defer the modal picker until after the current immediate-mode view pass
+    // finishes so `NSOpenPanel.runModal()` never re-enters an open UI frame.
+    nanoui.App.after(0, live, runAddFolders);
+}
+
+fn runAddFolders(ctx: ?*anyopaque) callconv(.c) void {
+    const live = l(ctx.?);
+    defer live.picking_folders = false;
+    // Hide the launcher while the native modal picker owns focus, then restore
+    // Settings with full focus once the picker closes.
     live.through.stop();
     if (live.window) |w| w.hide();
     defer if (live.window) |w| {
-        w.show();
-        if (@import("builtin").os.tag == .macos) @import("panel_mac.zig").shown(w);
+        if (@import("builtin").os.tag == .macos) {
+            @import("panel_mac.zig").place(w);
+            w.focus();
+            @import("panel_mac.zig").shown(w);
+        } else {
+            w.show();
+        }
         live.through.start();
         w.redraw();
     };
+    if (@import("builtin").os.tag == .macos) {
+        // Keyspark runs as an accessory app (no Dock icon); activating it
+        // right before `runModal` ensures the folder picker opens in front.
+        const objc = nanoui.objc;
+        objc.msg(void, live.app.nsapp, "activateIgnoringOtherApps:", .{objc.YES});
+    }
     const picked = nanoui.dialog.open(live.app.gpa, .{
         .title = "Folders to Search",
         .button = "Add Folders",
