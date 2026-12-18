@@ -20,7 +20,10 @@ Apps, folders, abbreviations, math & unit conversions, system commands, and comp
   - Offline unit conversions: `5 km to miles`, `72 f in c`, `5 ft 3 in to cm`, `1.5 gb to mb` (length, mass, US volume, area, speed, temperature, data, time, pressure, energy).
   - Answer carry-over: Return copies the answer and keeps it in memory so the next query can chain with `* 2`, `+ 5`, `ans`, or `to ft`. Tab or `→` at the end inserts the answer into the search field.
 - **System commands**: built-in rows under apps for Sleep, Sleep Displays, Show Screen Saver, Mute, Volume Up, and Volume Down on macOS (plus Lock, Restart, Shut Down, Log Out, and Empty Trash/Recycle Bin with confirmation on Windows and Linux).
-- **Bundled Nanosans typeface & motion polish**: drawn in Nanosans 0.0.3 (OFL 1.1) with crisp system keycap symbols (`⌘ ⌥ ⌃ ⇧ ↩ ⌫ ⇥`), macOS light/dark appearance observation, and subtle `nanoui 0.14.13` motion tokens that respect Reduce Motion while keeping typing instant.
+- **Bundled Nanosans typeface & motion polish**: drawn in Nanosans 0.0.4 (OFL 1.1) with crisp system keycap symbols (`⌘ ⌥ ⌃ ⇧ ↩ ⌫ ⇥`), accent-tinted matched-letter and selection contrast in light and dark mode, macOS light/dark appearance observation, and subtle `nanoui 0.14.15` motion tokens that respect Reduce Motion while keeping typing and panel sizing instant.
+- **Dynamic panel height & whole-row scrolling**: the launcher fits its height cleanly to suggestions, calculator answers, and short lists, caps long lists at a comfortable height, and scrolls by whole rows.
+- **Actions (`⌘K` / `Ctrl+K`), Favorites, Aliases, and Quicklinks**: press `⌘K` (`Ctrl+K` on PC) or click **Actions** in the footer for secondary actions on the selected result — copy paths or URLs, reveal files in Finder / file manager, open a new Chrome window or quit a running app on Mac, pin up to six favorites above Suggestions, assign exact-match app aliases (e.g., `gc`), or create custom quicklinks (`gh nanoui`, `yt jazz`, or `https://example.org/search?q={query}`). Saved locally under `keyspark.favorites.v1` and never synced; recognized quicklink and alias queries are never sent to Google Suggestions.
+- **Move the launcher** (Mac): drag the search bar or footer to reposition the panel; Keyspark remembers the position per display on this Mac (`keyspark.panel_position`), and double-clicking either bar resets it.
 - **Google suggestions & in-panel results** (Mac): optional Google completions, with Return showing results in the panel (`WKWebView`) or opening your browser (**Open Searches in Browser** in Settings).
 - **Ask Grok, search X**, a row away.
 - **Native integrations** (Mac): GitHub repositories, issues, pull requests, and notifications; Apple Notes search, read, create, and append; Reminders search, create, and complete; GIF search, preview, and copy; Music library search and playback; Bitwarden vault search, concealed password copy, and password generation; Messages history search and sending with confirmation. Compiled into the Zig executable with no Node.js, npm, Swift helper, or Raycast installation. See [setup and limits](docs/native-integrations.md).
@@ -53,11 +56,12 @@ See [QUICKSTART.md](QUICKSTART.md), [AGENTS.md](AGENTS.md), and [CONTRIBUTING.md
 | File | Responsibility |
 | --- | --- |
 | `src/main.zig` | App lifecycle, window, hotkeys, menu bar icon, legacy preference migration, updates |
-| `src/view.zig`, `src/results.zig` | Launcher panel UI, deterministic row ordering, keyboard navigation |
+| `src/view.zig`, `src/results.zig`, `src/row_window.zig` | Launcher panel UI, dynamic height fitting, whole-row scrolling, deterministic row ordering, keyboard navigation |
+| `src/action_menu.zig`, `src/personal.zig`, `src/quicklinks.zig`, `src/app_actions.zig` | `⌘K` Actions menu, local favorites, app aliases, quicklink validation/expansion, native app actions |
 | `src/search.zig`, `src/text.zig` | Allocation-free Unicode-aware fuzzy matching, byte-set prefiltering, banded typo matching |
 | `src/calc.zig`, `src/units.zig`, `src/carry.zig`, `src/calc_card.zig` | Calculator, percentages, offline unit conversions, answer carry-over |
 | `src/system_commands.zig`, `src/system_actions.zig`, `src/system_view.zig` | Built-in OS system commands and confirmation flow |
-| `src/font.zig`, `src/fonts/`, `src/motions.zig`, `src/palette.zig` | Bundled Nanosans 0.0.3 font, keycap typography, motion tokens, light/dark palette |
+| `src/font.zig`, `src/fonts/`, `src/motions.zig`, `src/palette.zig` | Bundled Nanosans 0.0.4 font, keycap typography, motion tokens, light/dark palette & contrast |
 | `src/apps.zig`, `src/apps_*.zig`, `src/folders.zig`, `src/folder_scan.zig` | App discovery with mtime/inode caching, local folder scanning |
 | `src/navigation.zig`, `src/abbreviations.zig` | Keyboard folder browsing, scoped abbreviation learning, manual pinning |
 | `src/system_settings.zig`, `src/settings_panes.zig` | Installed macOS Settings panes and keywords |

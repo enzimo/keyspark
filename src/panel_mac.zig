@@ -7,6 +7,7 @@ const std = @import("std");
 const nanoui = @import("nanoui");
 const objc = nanoui.objc;
 const view = @import("view.zig");
+const prefs = @import("prefs.zig");
 const Preview = @import("preview.zig").Preview;
 
 /// The system's glass under the panel, which the window's views keep.
@@ -30,6 +31,9 @@ pub fn setup(app: *nanoui.App, w: *nanoui.Window, s: *view.Nanolight, h: f32) vo
     // mode gets a hard black outline round its pixels.
     s.margin = view.shadow_margin;
     s.window_fades = true;
+    if (s.kv) |kv| anchor = Anchor.load(kv, app.gpa);
+    panel_height = h;
+    w.on_move = .{ .ctx = s, .func = moved };
     objc.msg(void, w.nswindow, "setHasShadow:", .{objc.NO});
     glass = backdrop(w, 18, h);
     watchAppearance(app, w);
@@ -47,16 +51,95 @@ pub fn corners(radius: f32) void {
     objc.msg(void, layer, "setCornerRadius:", .{@as(f64, radius)});
 }
 
-/// A fifth of the way down the main screen, centered.
+/// Save the panel's top left relative to its display, not the transparent
+/// window around it. The position belongs to this Mac, not account sync.
+const Anchor = struct {
+    display: u32,
+    x: i32,
+    y: i32,
+
+    const key = prefs.panel_position;
+
+    fn load(kv: nanoui.kv.Store, gpa: std.mem.Allocator) ?Anchor {
+        const data = (kv.get(gpa, key) catch return null) orelse return null;
+        defer gpa.free(data);
+        var parts = std.mem.splitScalar(u8, data, ' ');
+        const a: Anchor = .{
+            .display = std.fmt.parseInt(u32, parts.next() orelse return null, 10) catch return null,
+            .x = std.fmt.parseInt(i32, parts.next() orelse return null, 10) catch return null,
+            .y = std.fmt.parseInt(i32, parts.next() orelse return null, 10) catch return null,
+        };
+        return if (parts.next() == null) a else null;
+    }
+
+    fn save(a: Anchor, kv: nanoui.kv.Store) void {
+        var buf: [48]u8 = undefined;
+        const data = std.fmt.bufPrint(&buf, "{d} {d} {d}", .{ a.display, a.x, a.y }) catch unreachable;
+        kv.set(key, data) catch {};
+    }
+};
+
+var anchor: ?Anchor = null;
+var display: ?nanoui.Screen = null;
+var panel_height: f32 = 0;
+var placing = false;
+
+/// Until dragged (or if its display is unplugged), center a fifth of the
+/// way down. Move up only as far as taller content needs, never changing
+/// the saved spot: a shorter list can return to it.
+fn origin(screen: nanoui.Screen, saved: ?Anchor, h: f32) objc.CGPoint {
+    const f = screen.frame;
+    const v = screen.visible;
+    var x = f.x + (f.width - view.width) / 2;
+    var y = f.y + f.height * 0.2;
+    if (saved) |a| if (a.display == screen.id) {
+        x = f.x + @as(f64, @floatFromInt(a.x));
+        y = f.y + @as(f64, @floatFromInt(a.y));
+    };
+    return .{
+        .x = std.math.clamp(x, v.x, v.x + @max(0, v.width - view.width)) - view.shadow_margin,
+        .y = std.math.clamp(y, v.y, v.y + @max(0, v.height - h)) - view.shadow_margin,
+    };
+}
+
+fn position(w: *nanoui.Window) void {
+    const screen = display orelse return;
+    const at = origin(screen, anchor, panel_height);
+    const frame = w.frame();
+    if (@abs(frame.x - at.x) < 1 and @abs(frame.y - at.y) < 1) return;
+    placing = true;
+    defer placing = false;
+    w.setPosition(at.x, at.y);
+}
+
+fn moved(ctx: *anyopaque, w: *nanoui.Window) void {
+    if (placing or !w.isVisible()) return;
+    const s: *view.Nanolight = @ptrCast(@alignCast(ctx));
+    const screen = nanoui.screens.byId(w.screenId() orelse return) orelse return;
+    const frame = w.frame();
+    const at = origin(screen, anchor, panel_height);
+    if (@abs(frame.x - at.x) < 1 and @abs(frame.y - at.y) < 1) return;
+    display = screen;
+    anchor = .{
+        .display = screen.id,
+        .x = @intFromFloat(@round(frame.x + view.shadow_margin - screen.frame.x)),
+        .y = @intFromFloat(@round(frame.y + view.shadow_margin - screen.frame.y)),
+    };
+    if (s.kv) |kv| anchor.?.save(kv);
+}
+
+pub fn recenter(w: *nanoui.Window, kv: nanoui.kv.Store, h: f32) void {
+    anchor = null;
+    kv.remove(Anchor.key);
+    display = nanoui.screens.mainScreen();
+    panel_height = h;
+    position(w);
+}
+
 pub fn place(w: *nanoui.Window) void {
-    const screen = objc.msg(?objc.Object, objc.class("NSScreen"), "mainScreen", .{}) orelse return;
-    const f = objc.msg(objc.CGRect, screen, "frame", .{});
-    const screens = objc.msg(objc.Object, objc.class("NSScreen"), "screens", .{});
-    const primary = objc.msg(objc.Object, screens, "objectAtIndex:", .{@as(objc.NSUInteger, 0)});
-    const ph = objc.msg(objc.CGRect, primary, "frame", .{}).size.height;
-    const top = ph - (f.origin.y + f.size.height);
-    // The panel there; the window is the shadow's margin bigger.
-    w.setPosition(f.origin.x + (f.size.width - view.width) / 2 - view.shadow_margin, top + f.size.height * 0.2 - view.shadow_margin);
+    display = if (anchor) |a| nanoui.screens.byId(a.display) else null;
+    if (display == null) display = nanoui.screens.mainScreen();
+    position(w);
     // Unseen as it orders in: it still holds the frame it hid with, until
     // the next one is drawn (issue #9). `shown` fades it in.
     objc.msg(void, w.nswindow, "setAlphaValue:", .{@as(f64, 0)});
@@ -66,7 +149,9 @@ pub fn place(w: *nanoui.Window) void {
 /// it: a key's frame only builds the panel, and its pixels come with the
 /// display's next refresh. Moved sooner, the glass stood a frame or two
 /// without the panel, or the panel's rows hung off the glass.
-pub fn resize(_: *nanoui.Window, h: f32, p: *Preview) void {
+pub fn resize(w: *nanoui.Window, h: f32, p: *Preview) void {
+    panel_height = h;
+    if (w.isVisible()) position(w);
     wanted = h;
     page = p;
 }

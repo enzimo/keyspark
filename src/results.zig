@@ -21,6 +21,8 @@ pub const machine = if (mac) "Mac" else "PC";
 pub const Kind = enum {
     calc,
     app,
+    /// A saved file, website or quicklink (`Row.app` indexes `personal.Library`).
+    saved,
     ask_grok,
     search_x,
     search_web,
@@ -36,6 +38,7 @@ pub const Kind = enum {
         return switch (k) {
             .calc => "Copy Answer",
             .app => "Open Application",
+            .saved => "Open",
             .settings => "Open Settings",
             .system => "Run Command",
             .ask_grok => "Ask Grok",
@@ -48,6 +51,7 @@ pub const Kind = enum {
         return switch (k) {
             .calc => "Calculator",
             .app => if (suggested) "Suggestions" else "Applications",
+            .saved => "Quicklinks",
             .settings => "Keyspark",
             .system => "System",
             .search_web, .suggest => "Google",
@@ -79,6 +83,7 @@ pub const Results = struct {
     n: usize = 0,
     /// No query: the apps are suggestions, nothing else is listed.
     suggested: bool = false,
+    pins: usize = 0,
     /// Mixed indexed results share one header, so extra kinds don't add
     /// section rows or push results outside the fixed-height panel.
     mixed: bool = false,
@@ -116,6 +121,7 @@ pub const Results = struct {
 
     pub fn buildWith(r: *Results, query_in: []const u8, names: []const []const u8, boost: []const u16, suggestions: []const u32, web: []const []const u8, opts: search.Options) void {
         r.n = 0;
+        r.pins = 0;
         r.scoped = false;
         r.from = "";
         r.from_name = "";
@@ -167,6 +173,7 @@ pub const Results = struct {
 
     pub fn buildFolder(r: *Results, query: []const u8, names: []const []const u8, boost: []const u16, opts: search.Options) void {
         r.n = 0;
+        r.pins = 0;
         r.scoped = true;
         r.suggested = false;
         r.mixed = true;
@@ -218,11 +225,12 @@ pub const Results = struct {
 
     /// The header above row `i`, if a section starts there.
     pub fn section(r: *const Results, i: usize) ?[]const u8 {
-        const k = r.rows[i].kind;
         if (r.scoped) return if (i == 0) "Folder Contents" else null;
-        if (k == .app and r.mixed and !r.suggested) return if (i == 0 or r.rows[i - 1].kind != .app) "Matches" else null;
+        if (i < r.pins) return if (i == 0) "Favorites" else null;
+        const k = r.rows[i].kind;
+        if (k == .app and r.mixed and !r.suggested) return if (i == r.pins or r.rows[i - 1].kind != .app) "Matches" else null;
         const name = k.section(r.suggested);
-        if (i > 0 and std.mem.eql(u8, r.rows[i - 1].kind.section(r.suggested), name)) return null;
+        if (i > r.pins and std.mem.eql(u8, r.rows[i - 1].kind.section(r.suggested), name)) return null;
         return name;
     }
 };
@@ -240,7 +248,7 @@ pub fn url(buf: []u8, kind: Kind, query: []const u8) []const u8 {
         .ask_grok => "https://grok.com/?q=",
         .search_x => "https://x.com/search?f=live&q=",
         .search_web, .suggest => "https://www.google.com/search?q=",
-        .calc, .app, .settings, .system => return "",
+        .calc, .app, .saved, .settings, .system => return "",
     };
     var w: std.Io.Writer = .fixed(buf);
     w.writeAll(base) catch return "";
