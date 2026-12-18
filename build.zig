@@ -17,7 +17,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const os = target.result.os.tag;
     const nanoui = b.dependency("nanoui", .{ .target = target, .optimize = optimize }).module("nanoui");
-    const version = b.option([]const u8, "version", "Keyspark's version, as the app shows it (release builds)") orelse "0.3.1";
+    const version = b.option([]const u8, "version", "Keyspark's version, as the app shows it (release builds)") orelse "0.4.0";
     // The version, for `--version` and the updater off the Mac (no bundle there).
     const opts = b.addOptions();
     opts.addOption([]const u8, "version", version);

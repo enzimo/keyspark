@@ -44,8 +44,8 @@ Requires Zig 0.17.0 and Xcode or Command Line Tools (macOS 14+).
 zig build test      # unit, ranking, calculator/units/carry, system commands, folder/nav, native, and panel tests
 zig build run       # build and open directly
 zig build app       # zig-out/Keyspark.app, for /Applications
-VERSION=0.3.1 sh macos/package.sh   # Mac release: signed app, disk image, update zip, manifest.json
-VERSION=0.3.1 sh pc/package.sh      # Windows zip and Linux tarballs
+VERSION=0.4.0 sh macos/package.sh   # Mac release: signed app, disk image, update zip, manifest.json
+VERSION=0.4.0 sh pc/package.sh      # Windows zip and Linux tarballs
 python3 server/test_keyspark_sync.py    # optional sync server tests
 ```
 
