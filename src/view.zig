@@ -20,6 +20,11 @@ const abbreviations = @import("abbreviations.zig");
 const carry = @import("carry.zig");
 const system = @import("system_commands.zig");
 const system_view = @import("system_view.zig");
+const palette_mod = @import("palette.zig");
+const row_window = @import("row_window.zig");
+const personal = @import("personal.zig");
+const actions = @import("action_menu.zig");
+const quicklinks = @import("quicklinks.zig");
 
 /// What the panel asks of whatever shows it (the window, or the film).
 pub const Host = struct {
@@ -27,8 +32,11 @@ pub const Host = struct {
     /// Opens an app's path or a URL.
     open: *const fn (ctx: *anyopaque, target: []const u8) void,
     hide: *const fn (ctx: *anyopaque) void,
+    app_action: ?*const fn (ctx: *anyopaque, action: @import("app_actions.zig").Action, path: []const u8) bool = null,
     /// The panel's height changed: a window follows it.
     resize: ?*const fn (ctx: *anyopaque, h: f32) void = null,
+    /// A draggable window can return to its default position.
+    recenter: ?*const fn (ctx: *anyopaque) void = null,
     /// Google's completions of a query aren't known: ask for them, and
     /// answer with `Nanolight.answered`. Without it, none are listed.
     suggest: ?*const fn (ctx: *anyopaque, query: []const u8) void = null,
@@ -57,15 +65,44 @@ pub fn appIcon(c: *ui.Context, size: f32) void {
 pub const header_h = 58;
 const row_h = 40;
 const calc_h = 92;
-const section_h = 28;
+const section_h = 24;
 pub const footer_h = 38;
 const list_pad = 6;
 /// The room a window leaves round the panel for its shadow (`Nanolight.margin`).
 pub const shadow_margin: f32 = 40;
-/// The tallest the panel gets: every app row, the three web rows and
-/// Google's completions, under three section heads (math lists fewer), or
-/// a search's page. The window is this tall.
-pub const max_height: f32 = header_h + footer_h + 2 + list_pad * 2 + results.max_rows * row_h + 3 * section_h;
+/// Results grow down from the field up to seven rows under four heads,
+/// or eight under two. Beyond that, scroll without resizing the panel.
+const max_room: f32 = 7 * row_h + 4 * section_h;
+pub const rows_height: f32 = header_h + footer_h + 2 + 2 * list_pad + max_room;
+/// The search page, commands, and Settings keep their own height
+/// independent of the results list.
+pub const max_height: f32 = 674;
+
+/// A section head travels with its first row. Use the same measurements
+/// for the footer's position and for deciding which whole rows fit.
+const ListLayout = struct {
+    heights: [results.max_rows]f32 = undefined,
+    room: f32 = 0,
+
+    fn measure(res: *const results.Results) ListLayout {
+        var layout: ListLayout = .{};
+        for (res.slice(), 0..) |r, i| {
+            const rh: f32 = if (r.kind == .calc) calc_h else row_h;
+            const head: f32 = if (res.section(i) != null) section_h else 0;
+            layout.heights[i] = rh + head;
+            layout.room += layout.heights[i];
+        }
+        layout.room = @min(layout.room, max_room);
+        return layout;
+    }
+
+    fn panelHeight(layout: *const ListLayout, empty_folder_row: bool) f32 {
+        // With no suggestions only the footer's divider remains, unless
+        // folder browsing displays its empty-folder status line.
+        if (layout.room == 0) return header_h + footer_h + 1 + if (empty_folder_row) @as(f32, row_h) else 0;
+        return header_h + footer_h + 2 + 2 * list_pad + layout.room;
+    }
+};
 
 /// Where a search's page goes in a panel `h` tall: from `y` down from its
 /// top, `h` tall, between the header and the footer, the panel's width.
@@ -74,11 +111,10 @@ pub fn webArea(h: f32) struct { y: f32, h: f32 } {
 }
 /// The film's and the promo's spring (motions.zig names every motion).
 pub const spring = motions.film_spring;
-const slide: motion.Spring = .{ .stiffness = 700, .damping = 52 };
 const motions = @import("motions.zig");
 
-pub const Palette = @import("palette.zig").Palette;
-pub const palette = @import("palette.zig").palette;
+pub const Palette = palette_mod.Palette;
+pub const palette = palette_mod.palette;
 
 pub const Nanolight = struct {
     index: *Index,
@@ -103,6 +139,10 @@ pub const Nanolight = struct {
     shown: u32 = 0,
     copied_at: f64 = -10,
     kv: ?nanoui.kv.Store = null,
+    library: personal.Library = .{},
+    actions: actions.Menu = .{},
+    in_view: row_window.Window = .{},
+    list_gen: u32 = 0,
     spans: [results.max_rows][16]ui.Span = undefined,
     url_buf: [1024]u8 = undefined,
     last_h: f32 = 0,
@@ -150,6 +190,7 @@ pub const Nanolight = struct {
         s.back();
         s.leaveFolder();
         s.settings_ui.hide();
+        s.actions.mode = .closed;
         s.confirm.id = null;
         s.query.clear();
         s.web = .{};
@@ -173,15 +214,9 @@ pub const Nanolight = struct {
         if (s.settings_ui.open) return settings_view.height;
         if (s.ext) |e| if (e.open) return e.height();
         if (s.confirm.id != null) return system_view.height;
+        if (s.actions.mode != .closed) return s.actions.height(s);
         if (s.previewing) return max_height;
-        var h: f32 = header_h + footer_h + 1;
-        if (s.res.n == 0) return h + if (s.nav.active) @as(f32, row_h) else 0;
-        h += 1 + list_pad * 2;
-        for (s.res.slice(), 0..) |r, i| {
-            h += if (r.kind == .calc) calc_h else row_h;
-            if (s.res.section(i) != null) h += section_h;
-        }
-        return h;
+        return ListLayout.measure(&s.res).panelHeight(s.nav.active);
     }
 
     /// The window's view: the panel, `margin` in from the window's edges.
@@ -222,13 +257,21 @@ pub const Nanolight = struct {
         if (s.ext) |e| if (e.open) return e.panel(c, s, p);
         if (s.confirm.id) |id| return system_view.panel(c, s, p, id);
 
+        if (!s.previewing and !s.picking and c.shortcut(.{ .key = 'k', .cmd = true })) {
+            if (s.actions.mode == .closed) s.actions.show(s) else s.actions.close(s);
+        }
+        if (s.actions.mode != .closed) return s.actions.panel(s, c, p);
+
         s.keys(c);
         const submitted = s.header(c, p);
         s.rebuild();
         // Typing takes the page away: the rows are for the new words.
         if (s.previewing and std.hash.Wyhash.hash(0, s.query.text()) != s.preview_q) s.back();
         if (submitted) s.activate(c);
-        const h = s.follow(c, s.height());
+        // A command opened by Return takes over next frame. Size this one
+        // to the rows still being drawn, or the page replacing them now.
+        const layout = ListLayout.measure(&s.res);
+        const h = s.follow(c, if (s.previewing) max_height else layout.panelHeight(s.nav.active));
         {
             const body = ui.div(c).column().wFull().h(h - header_h).clip();
             defer body.end();
@@ -240,7 +283,7 @@ pub const Nanolight = struct {
                 ui.text(c, "Searching Google…", .{ .size = 13, .color = p.sub.alpha(0.8) });
             } else if (s.res.n > 0) {
                 ui.div(c).wFull().h(1).bg(p.hair).end();
-                s.list(c, p);
+                s.list(c, p, &layout);
             } else if (s.nav.active) {
                 const empty = ui.div(c).row().wFull().h(row_h).px(18).itemsCenter();
                 defer empty.end();
@@ -251,13 +294,13 @@ pub const Nanolight = struct {
         }
     }
 
-    /// The panel's height, springing to `target`; a window follows it.
-    pub fn follow(s: *Nanolight, c: *ui.Context, target: f32) f32 {
-        const h = motion.number(c, "panel-h", @min(target, max_height), .{ .spring = spring });
-        if (s.host) |host| if (host.resize) |f| if (@abs(h - s.last_h) > 0.25) {
+    /// The panel's height, clamped to `max_height`; a window follows it immediately.
+    pub fn follow(s: *Nanolight, _: *ui.Context, target: f32) f32 {
+        const h = @min(target, max_height);
+        if (@abs(h - s.last_h) > 0.25) {
             s.last_h = h;
-            f(host.ctx, h);
-        };
+            if (s.host) |host| if (host.resize) |f| f(host.ctx, h);
+        }
         return h;
     }
 
@@ -319,9 +362,25 @@ pub const Nanolight = struct {
         }
     }
 
+    /// Only the bar itself moves the window. Its children (the field and
+    /// Settings button) take their own presses, including double-clicks.
+    fn dragBar(s: *Nanolight, c: *ui.Context, bar: ui.Div) void {
+        const host = s.host orelse return;
+        const recenter = host.recenter orelse return;
+        const focus = c.focus;
+        const hit = bar.windowDrag().interaction();
+        c.focus = focus;
+        if (c.hot == hit.id) {
+            c.cursor = .open_hand;
+            c.help(bar.index, "Drag to move · Double-click to reset position");
+        }
+        if (hit.double_clicked) recenter(host.ctx);
+    }
+
     fn header(s: *Nanolight, c: *ui.Context, p: Palette) bool {
         const bar = ui.div(c).row().wFull().h(header_h).px(18).gap(12).itemsCenter();
         defer bar.end();
+        s.dragBar(c, bar);
         ui.icon(c, "magnifyingglass", .{ .size = 19, .weight = .medium, .color = p.sub, .frame = 22 });
         s.rebuild();
         const before_len = s.query.text().len;
@@ -357,7 +416,7 @@ pub const Nanolight = struct {
             .size = 21,
             .width = .fill,
             .placeholder = if (s.picking_alias) "Choose an item for an abbreviation…" else if (s.picking) "Choose an app for a shortcut…" else "Search apps, files, settings…",
-            .placeholder_color = p.sub.alpha(0.75),
+            .placeholder_color = p.sub,
             .color = p.text,
         });
         if (r.accepted) if (selected) |item| {
@@ -640,10 +699,12 @@ pub const Nanolight = struct {
         }
         if (h != s.carried) s.carried = 0;
         if (s.accepted.text_len > 0 and !std.ascii.eqlIgnoreCase(s.accepted.text_buf[0..s.accepted.text_len], q)) s.accepted.text_len = 0;
-        s.route();
+        const local = !s.nav.active and s.library.exact(q) != null;
+        if (!local) s.route();
         s.built = h;
         s.web.n = 0;
-        if (!s.nav.active) if (s.host) |host| if (host.suggest) |ask| if (s.suggest_on and suggest.eligible(q) and @import("calc.zig").eval(q) == null and @import("units.zig").parse(q) == null and !s.continues(q)) {
+        // An explicit alias or quicklink never asks a suggestion provider.
+        if (!s.nav.active and !local) if (s.host) |host| if (host.suggest) |ask| if (s.suggest_on and suggest.eligible(q) and @import("calc.zig").eval(q) == null and @import("units.zig").parse(q) == null and !s.continues(q)) {
             if (!s.cache.lookup(q, &s.web)) ask(host.ctx, q);
         };
         s.fill();
@@ -659,6 +720,7 @@ pub const Nanolight = struct {
         const ranking: navigation.Ranking = .{ .index = ix, .choices = choices, .scope = s.scope(), .accepted = &s.accepted, .query = s.query.text() };
         if (s.nav.active) {
             s.res.buildFolder(query, if (s.nav.index == null or s.nav.loading or std.mem.indexOfScalar(u8, query, '/') != null) &.{} else ix.names.items, ix.launches.items, ranking.options());
+            s.list_gen +%= 1;
             return;
         }
         var sug: [results.max_apps]u32 = undefined;
@@ -667,11 +729,13 @@ pub const Nanolight = struct {
         var web: [suggest.max_rows][]const u8 = undefined;
         s.res.base = s.base;
         s.res.buildWith(s.query.text(), ix.names.items, ix.launches.items, sug[0..ns], s.web.slices(&web), ranking.options());
+        s.library.apply(&s.res, ix, s.query.text());
         s.res.mixed = false;
-        for (s.res.slice()) |r| if (r.kind == .app and ix.apps.items[r.app].kind != .app) {
+        for (s.res.slice()[s.res.pins..]) |r| if (r.kind == .app and ix.apps.items[r.app].kind != .app) {
             s.res.mixed = true;
             break;
         };
+        s.list_gen +%= 1;
     }
 
     /// Background discovery can finish while the user moves through the
@@ -689,7 +753,7 @@ pub const Nanolight = struct {
         s.rebuild();
         if (selected) |wanted| for (s.res.slice(), 0..) |r, i| {
             if (r.kind != wanted.kind) continue;
-            if (r.kind == .app and r.app != wanted.app) continue;
+            if ((r.kind == .app or r.kind == .saved) and r.app != wanted.app) continue;
             if (r.kind == .suggest and r.web != wanted.web) continue;
             s.sel = i;
             break;
@@ -719,7 +783,7 @@ pub const Nanolight = struct {
         const r = was orelse return;
         for (s.res.slice(), 0..) |now, i| {
             const same_row = now.kind == r.kind and switch (r.kind) {
-                .app => now.app == r.app,
+                .app, .saved => now.app == r.app,
                 .suggest => suggest.same(s.web.get(now.web), was_text[0..was_len]),
                 else => true,
             };
@@ -730,33 +794,22 @@ pub const Nanolight = struct {
         }
     }
 
-    fn list(s: *Nanolight, c: *ui.Context, p: Palette) void {
-        const box = ui.div(c).column().wFull().p(list_pad);
+    fn list(s: *Nanolight, c: *ui.Context, p: Palette, layout: *const ListLayout) void {
+        const room = layout.room;
+        const box = ui.div(c).column().wFull().h(room + 2 * list_pad).p(list_pad);
         defer box.end();
-        // Where the selected row is, so the highlight can slide to it.
-        var y: f32 = 0;
-        var sel_y: f32 = 0;
-        var sel_h: f32 = row_h;
-        for (s.res.slice(), 0..) |r, i| {
-            if (s.res.section(i) != null) y += section_h;
-            const rh: f32 = if (r.kind == .calc) calc_h else row_h;
-            if (i == s.sel) {
-                sel_y = y;
-                sel_h = rh;
-            }
-            y += rh;
-        }
-        // A new list: the highlight is there at once; moving in it, it slides.
-        // Avoid bare "{d}" with u64: nanoui's runtime fast path casts "{d}" to i64.
-        const fresh = c.print("{d}y", .{s.built});
-        const hy = motion.number(c, fresh, sel_y, .{ .spring = slide });
-        const hh = motion.number(c, c.print("{d}h", .{s.built}), sel_h, .{ .spring = slide });
-        ui.div(c).absolute().offset(0, hy).w(width - list_pad * 2).h(hh).rounded(10).bg(p.sel).border(p.rim).end();
-        for (s.res.slice(), 0..) |r, i| {
+        const rows = s.res.slice();
+        const heights = layout.heights[0..rows.len];
+        // Nothing scrolls here, so the wheel comes to the view.
+        c.wants_wheel = true;
+        s.in_view.update(heights, s.sel, s.list_gen, room, c.input.scroll.y, c.input.precise);
+        const first = s.in_view.first;
+        const after = row_window.end(heights, first, room);
+        for (rows[first..after], first..) |r, i| {
             if (s.res.section(i)) |name| {
-                const head = ui.div(c).row().wFull().h(section_h).px(12).pb(6).itemsEnd();
+                const head = ui.div(c).row().wFull().h(section_h).px(12).itemsCenter();
                 defer head.end();
-                ui.text(c, name, .{ .size = 11.5, .weight = .semibold, .color = p.sub.alpha(0.85) });
+                ui.text(c, name, .{ .size = 11.5, .weight = .semibold, .color = p.sub });
             }
             s.row(c, p, i, r);
         }
@@ -766,6 +819,7 @@ pub const Nanolight = struct {
         const big = r.kind == .calc;
         const d = ui.div(c).row().wFull().h(if (big) calc_h else row_h).px(10).gap(12).itemsCenter().control();
         defer d.end();
+        if (i == s.sel) _ = d.rounded(10).bg(if (big) p.sel else palette_mod.resultSelection(c.theme)).border(p.rim);
         if (d.clicked()) {
             s.sel = i;
             s.activate(c);
@@ -773,26 +827,51 @@ pub const Nanolight = struct {
         if (big) return s.calcCard(c, p);
         s.tile(c, p, r);
         const q = s.query.text();
+        const title: ui.TextStyle = .{ .size = 14, .weight = .medium, .color = p.text, .truncate = .ellipsis };
+        const detail: ui.TextStyle = .{ .size = 12, .color = p.sub, .truncate = .ellipsis };
         switch (r.kind) {
             .calc => unreachable,
             .app => {
                 const a = s.activeIndex().apps.items[r.app];
-                const words = ui.div(c).column().grow().minW(0).gap(2);
-                defer words.end();
-                ui.richText(c, a.name, s.highlight(i, r, p), .{ .size = 13.5, .weight = .medium, .color = p.text.alpha(0.82), .truncate = .ellipsis });
-                ui.text(c, a.folder, .{ .size = 11, .color = p.sub.alpha(0.8), .truncate = .ellipsis });
+                const has_location = a.folder.len > 0 and !std.mem.eql(u8, a.folder, "Applications") and !std.mem.eql(u8, a.folder, "Application");
+                const alias: []const u8 = if (a.kind == .app) blk: {
+                    if (s.library.find(.{ .kind = .app, .target = a.path, .name = a.name })) |j| {
+                        const kw = s.library.items[j].keyword;
+                        if (kw.len > 0) break :blk kw;
+                    }
+                    break :blk "";
+                } else "";
+                if (has_location) {
+                    const words = ui.div(c).column().itemsStart();
+                    defer words.end();
+                    const top = ui.div(c).row().gap(6).itemsCenter();
+                    ui.richText(c, a.name, s.highlight(c, i, r, p), .{ .size = 14, .weight = .medium, .color = p.text, .line_height = 17, .truncate = .ellipsis });
+                    if (alias.len > 0) font.kbd(c, alias);
+                    top.end();
+                    ui.text(c, a.folder, .{ .size = 11.5, .color = p.sub, .line_height = 15, .truncate = .ellipsis });
+                } else {
+                    ui.richText(c, a.name, s.highlight(c, i, r, p), title);
+                    if (alias.len > 0) font.kbd(c, alias);
+                }
+            },
+            .saved => {
+                const item = s.library.items[r.app];
+                const terms = personal.Library.terms(q);
+                if (item.kind == .quicklink) {
+                    if (terms.len > 0) ui.textf(c, title, "Search {s} for “{s}”", .{ item.name, terms }) else ui.text(c, item.name, title);
+                    font.kbd(c, item.keyword);
+                } else {
+                    s.subtitleRow(c, p, i, r, item.name, item.target, false);
+                }
             },
             .settings => {
-                ui.text(c, "Keyspark Settings", .{ .size = 13.5, .weight = .medium, .color = p.text });
-                ui.text(c, "Shortcut, sync, updates", .{ .size = 12, .color = p.sub.alpha(0.8) });
+                ui.text(c, "Keyspark Settings", title);
+                ui.text(c, "Shortcut, sync, updates", detail);
             },
-            .system => {
-                ui.richText(c, system.all[r.app].name, s.highlight(i, r, p), .{ .size = 13.5, .weight = .medium, .color = p.text.alpha(0.82) });
-                ui.text(c, "System", .{ .size = 12, .color = p.sub.alpha(0.8) });
-            },
+            .system => ui.richText(c, system.all[r.app].name, s.highlight(c, i, r, p), title),
             .suggest => {
                 const w = s.web.get(r.web);
-                ui.richText(c, w, s.added(i, w, p), .{ .size = 13.5, .color = p.text.alpha(0.72), .truncate = .ellipsis });
+                ui.richText(c, w, s.added(i, w, p), .{ .size = 14, .color = p.text.alpha(0.82), .truncate = .ellipsis });
             },
             .ask_grok, .search_x, .search_web => {
                 const verb = switch (r.kind) {
@@ -800,23 +879,29 @@ pub const Nanolight = struct {
                     .search_x => "Search X for",
                     else => "Search Google for",
                 };
-                ui.textf(c, .{ .size = 13.5, .weight = .medium, .color = p.text, .truncate = .ellipsis }, "{s} “{s}”", .{ verb, std.mem.trim(u8, q, " ") });
-                ui.text(c, switch (r.kind) {
-                    .ask_grok => "grok.com",
-                    .search_x => "x.com · Latest",
-                    else => "google.com",
-                }, .{ .size = 12, .color = p.sub.alpha(0.8) });
+                ui.textf(c, title, "{s} “{s}”", .{ verb, std.mem.trim(u8, q, " ") });
+                switch (r.kind) {
+                    .ask_grok => ui.text(c, "grok.com", detail),
+                    .search_x => ui.text(c, "x.com · Latest", detail),
+                    else => {}, // Google already has its own heading.
+                }
             },
         }
         ui.spacer(c);
+        // Reserve the action's width even on an unselected row. A long title
+        // then ends at the same letter as the selection moves past it.
+        const keys_box = ui.div(c).row().minW(72).itemsCenter().justifyEnd().gap(6);
+        defer keys_box.end();
         if (i == s.sel) {
-            ui.text(c, switch (r.kind) {
-                .app, .settings => "Open",
+            const act = switch (r.kind) {
+                .app, .saved, .settings => "Open",
                 .system => "Run",
                 else => "Go",
-            }, .{ .size = 12, .weight = .medium, .color = p.sub });
-            font.kbd(c, "↩");
-        } else if (i < 9) font.keysf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.5), .tabular = true }, "{s}{d}", .{ results.mod, i + 1 });
+            };
+            const action: ui.TextStyle = .{ .size = 12, .weight = .medium, .color = p.text };
+            ui.text(c, act, action);
+            font.keys(c, "↩", action);
+        } else if (i < 9) font.keysf(c, .{ .size = 12, .weight = .medium, .color = p.sub, .tabular = true }, "{s}{d}", .{ results.mod, i + 1 });
     }
 
     fn calcCard(s: *Nanolight, c: *ui.Context, p: Palette) void {
@@ -843,6 +928,7 @@ pub const Nanolight = struct {
         if (r.kind == .system) return ui.icon(c, system.all[r.app].icon, .{ .size = 13, .weight = .medium, .color = p.text });
         ui.icon(c, switch (r.kind) {
             .calc => "plus.forwardslash.minus",
+            .saved => if (s.library.items[r.app].kind == .file) "doc" else "globe",
             .ask_grok => "sparkles",
             .search_web => "globe",
             .suggest => "magnifyingglass",
@@ -858,15 +944,34 @@ pub const Nanolight = struct {
         }, .{ .size = if (big) 16 else 13, .weight = .medium, .color = p.text });
     }
 
-    /// The matched letters, full strength and heavier.
-    fn highlight(s: *Nanolight, i: usize, r: Row, p: Palette) []const ui.Span {
+    /// Give a saved URL or path its own line under the title so a long
+    /// title never crowds out the destination.
+    fn subtitleRow(s: *Nanolight, c: *ui.Context, p: Palette, i: usize, r: Row, name: []const u8, source: []const u8, highlight_name: bool) void {
+        const lines = ui.div(c).column().itemsStart();
+        defer lines.end();
+        if (highlight_name) {
+            ui.richText(c, name, s.highlight(c, i, r, p), .{ .size = 14, .weight = .medium, .color = p.text, .line_height = 17, .truncate = .ellipsis });
+        } else {
+            ui.text(c, name, .{ .size = 14, .weight = .medium, .color = p.text, .line_height = 17, .truncate = .ellipsis });
+        }
+        const style: ui.TextStyle = .{ .size = 11.5, .color = p.sub, .line_height = 15, .truncate = .ellipsis };
+        const q = std.mem.trim(u8, s.query.text(), " ");
+        if (q.len > 0) if (std.ascii.findIgnoreCase(source, q)) |at| {
+            return ui.richText(c, source, &.{.{ .start = @intCast(at), .end = @intCast(at + q.len), .color = palette_mod.matchColor(c.theme, p), .weight = .semibold }}, style);
+        };
+        ui.text(c, source, style);
+    }
+
+    /// The matched letters, accent-tinted and bold for contrast on glass.
+    pub fn highlight(s: *Nanolight, c: *ui.Context, i: usize, r: Row, p: Palette) []const ui.Span {
         const hits = r.match.matched();
+        const color = palette_mod.matchColor(c.theme, p);
         var n: usize = 0;
         var k: usize = 0;
         while (k < hits.len and n < s.spans[i].len) {
             var end = k + 1;
             while (end < hits.len and hits[end] == hits[end - 1] + 1) end += 1;
-            s.spans[i][n] = .{ .start = hits[k], .end = @as(u32, hits[end - 1]) + 1, .color = p.text, .weight = .semibold };
+            s.spans[i][n] = .{ .start = hits[k], .end = @as(u32, hits[end - 1]) + 1, .color = color, .weight = .bold };
             n += 1;
             k = end;
         }
@@ -886,11 +991,19 @@ pub const Nanolight = struct {
         ui.div(c).wFull().h(1).bg(p.hair).end();
         const bar = ui.div(c).row().wFull().h(footer_h).px(16).gap(8).itemsCenter();
         defer bar.end();
+        s.dragBar(c, bar);
         appIcon(c, 16);
         {
             const info = ui.div(c).grow().minW(0);
             defer info.end();
-            ui.textf(c, .{ .size = 12, .weight = .medium, .color = p.sub.alpha(0.8), .truncate = .ellipsis }, "{s} · {d} items", .{ if (s.nav.active) (if (s.nav.note.len > 0) s.nav.note else "Folder") else if (s.note.len > 0) s.note else "Keyspark", if (s.nav.active) s.nav.count else s.index.apps.items.len });
+            const status: ui.TextStyle = .{ .size = 12, .weight = .medium, .color = p.sub, .tabular = true, .truncate = .ellipsis };
+            if (s.nav.active) {
+                ui.textf(c, status, "{s} · {d} items", .{ if (s.nav.note.len > 0) s.nav.note else "Folder", s.nav.count });
+            } else if (s.note.len == 0 and !s.previewing and !s.res.suggested) {
+                ui.textf(c, status, "Keyspark · {d} {s}", .{ s.res.n, if (s.res.n == 1) "result" else "results" });
+            } else {
+                ui.textf(c, status, "{s} · {d} items", .{ if (s.note.len > 0) s.note else "Keyspark", s.index.apps.items.len });
+            }
         }
         {
             ui.key(c, "settings-gear");
@@ -902,17 +1015,34 @@ pub const Nanolight = struct {
             ui.text(c, "Settings", .{ .size = 1, .color = p.sub.alpha(0) });
         }
         if (s.previewing) {
-            ui.text(c, "Open in Browser", .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
+            ui.text(c, "Open in Browser", .{ .size = 12, .weight = .medium, .color = p.text });
             font.kbd(c, results.mod ++ "↩");
             ui.div(c).w(1).h(14).bg(p.hair).end();
-            ui.text(c, "Back", .{ .size = 12, .color = p.sub.alpha(0.8) });
+            ui.text(c, "Back", .{ .size = 12, .color = p.sub });
             font.kbd(c, "esc");
             return;
+        }
+        if (!s.picking) {
+            {
+                const button = ui.div(c).row().itemsCenter().h(26).gap(6).px(5).rounded(7).control();
+                defer button.end();
+                if (button.hovered()) _ = button.bg(p.sel);
+                if (button.clicked()) {
+                    s.actions.show(s);
+                    c.animationFrame();
+                }
+                ui.text(c, "Actions", .{ .size = 12, .weight = .medium, .color = p.sub });
+                font.kbd(c, results.mod ++ "K");
+            }
+            ui.div(c).w(1).h(14).bg(p.hair).end();
         }
         if (s.res.n == 0) {
             if (s.nav.active) {
                 ui.text(c, "Parent Folder", .{ .size = 12, .color = p.sub });
                 font.kbd(c, results.mod ++ "↑");
+            } else {
+                ui.text(c, if (s.query.text().len > 0) "Clear" else "Close", .{ .size = 12, .color = p.sub });
+                font.kbd(c, "esc");
             }
             return;
         }
@@ -924,16 +1054,21 @@ pub const Nanolight = struct {
             ui.text(c, "Abbreviation…", .{ .size = 11.5, .color = p.sub });
         }
         const action = if (!s.picking) (if (cur.kind == .app) s.activeIndex().apps.items[cur.app].kind.action() else cur.kind.action()) else if (s.pickable(cur)) (if (s.picking_alias) "Choose Item" else "Choose App") else "Not an App";
-        ui.text(c, action, .{ .size = 12, .weight = .medium, .color = p.text.alpha(0.85) });
+        ui.text(c, action, .{ .size = 12, .weight = .medium, .color = p.text });
         font.kbd(c, "↩");
         ui.div(c).w(1).h(14).bg(p.hair).end();
         if (s.answer() != null) {
-            ui.text(c, "Use Answer", .{ .size = 12, .color = p.sub.alpha(0.8) });
+            ui.text(c, "Use Answer", .{ .size = 12, .color = p.sub });
             font.kbd(c, "⇥");
             ui.div(c).w(1).h(14).bg(p.hair).end();
         }
-        ui.text(c, if (s.nav.active) "Parent" else "Close", .{ .size = 12, .color = p.sub.alpha(0.8) });
-        font.kbd(c, if (s.nav.active) results.mod ++ "↑" else "esc");
+        if (s.nav.active) {
+            ui.text(c, "Parent", .{ .size = 12, .color = p.sub });
+            font.kbd(c, results.mod ++ "↑");
+        } else {
+            ui.text(c, if (s.query.text().len > 0) "Clear" else "Close", .{ .size = 12, .color = p.sub });
+            font.kbd(c, "esc");
+        }
     }
 
     /// Return on the selected row.
@@ -965,6 +1100,16 @@ pub const Nanolight = struct {
                 }
                 s.go(item.path);
             },
+            .saved => {
+                const item = s.library.items[r.app];
+                if (item.kind == .file) return s.go(item.target);
+                var buf: [quicklinks.max_url_len]u8 = undefined;
+                const url = quicklinks.expand(&buf, item.target, personal.Library.terms(s.query.text())) orelse {
+                    s.note = "Link too long";
+                    return;
+                };
+                s.go(url);
+            },
             .ask_grok, .search_x => s.go(results.url(&s.url_buf, r.kind, s.query.text())),
             .search_web => s.search(s.query.text(), !s.searches_out),
             .settings => s.openSettings(),
@@ -978,7 +1123,7 @@ pub const Nanolight = struct {
     }
 
     /// ⌘↩ on the selected row: a search goes where Return doesn't send it.
-    fn activateOut(s: *Nanolight, c: *ui.Context) void {
+    pub fn activateOut(s: *Nanolight, c: *ui.Context) void {
         if (s.res.n == 0) return;
         const r = s.res.rows[@min(s.sel, s.res.n - 1)];
         switch (r.kind) {
@@ -1047,6 +1192,7 @@ pub const Nanolight = struct {
 
     pub fn openSettings(s: *Nanolight) void {
         s.back();
+        s.actions.mode = .closed;
         s.settings_ui.show();
     }
 

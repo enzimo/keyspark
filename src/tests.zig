@@ -20,6 +20,11 @@ test {
     _ = @import("system_commands.zig");
     _ = @import("tests_system.zig");
     _ = @import("results.zig");
+    _ = @import("row_window.zig");
+    _ = @import("quicklinks.zig");
+    _ = @import("personal.zig");
+    _ = @import("app_actions.zig");
+    _ = @import("tests_actions.zig");
     _ = @import("suggest.zig");
     _ = @import("promo_camera.zig");
     _ = @import("settings.zig");
@@ -628,13 +633,13 @@ test "the panel never outgrows its window, which is never resized" {
     }
     try std.testing.expect(tallest <= view.max_height);
     // "a" fills every app row there is, and Google's completions the
-    // rest: the bound is the real one.
+    // rest: the results list caps at rows_height and scrolls beyond it.
     s.query.set("a");
     s.rebuild();
     var four: @import("suggest.zig").List = .{};
     for ([_][]const u8{ "a1", "a2", "a3", "a4" }) |w| four.push(w);
     s.answered("a", &four);
-    try std.testing.expectEqual(view.max_height, s.height());
+    try std.testing.expectEqual(view.rows_height, s.height());
     var o: onboard.Onboard = .{};
     for ([_]onboard.Step{ .key, .try_it, .done }) |step| {
         o.step = step;

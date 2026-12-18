@@ -22,6 +22,8 @@ pub const sync_at = prefix ++ "sync.at";
 pub const app_keys = prefix ++ "app_keys";
 pub const system = prefix ++ "system";
 pub const abbreviations = prefix ++ "abbreviations";
+pub const favorites = prefix ++ "favorites.v1";
+pub const panel_position = prefix ++ "panel_position";
 pub const sync_server = prefix ++ "sync.server";
 pub const account_name = prefix ++ "account.name";
 pub const account_synced = prefix ++ "account.synced";
@@ -60,6 +62,8 @@ const suffixes = [_][]const u8{
     "app_keys",
     "system",
     "abbreviations",
+    "favorites.v1",
+    "panel_position",
     "sync.server",
     "account.name",
     "account.synced",
@@ -109,6 +113,8 @@ test "migrateStore moves legacy nanolight.* keys to keyspark.* without clobberin
     try kv.set("nanolight.app_keys", "[]");
     try kv.set("nanolight.system", "sleep\t1\n");
     try kv.set("nanolight.abbreviations", "{\"v\":1,\"entries\":[]}");
+    try kv.set("nanolight.favorites.v1", "[]");
+    try kv.set("nanolight.panel_position", "1 120 200");
     try kv.set("nanolight.sync.server", "https://sync.example.com");
     try kv.set("nanolight.account.name", "Example");
     try kv.set("nanolight.account.synced", "1");
@@ -142,6 +148,8 @@ test "migrateStore moves legacy nanolight.* keys to keyspark.* without clobberin
     try t.expect(kv.has(app_keys));
     try t.expect(kv.has(system));
     try t.expect(kv.has(abbreviations));
+    try t.expect(kv.has(favorites));
+    try t.expect(kv.has(panel_position));
     try t.expect(kv.has(sync_server));
     try t.expect(kv.has(account_name));
     try t.expect(kv.has(account_synced));
@@ -149,6 +157,8 @@ test "migrateStore moves legacy nanolight.* keys to keyspark.* without clobberin
     try t.expect(!kv.has("nanolight.folders"));
     try t.expect(!kv.has("nanolight.hotkey"));
     try t.expect(!kv.has("nanolight.suggest"));
+    try t.expect(!kv.has("nanolight.favorites.v1"));
+    try t.expect(!kv.has("nanolight.panel_position"));
     try t.expect(!kv.has("nanolight.native.github.enabled"));
     try t.expect(!kv.has(legacy_account_email));
 

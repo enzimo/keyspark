@@ -116,6 +116,10 @@ For each change, define a verification plan that matches that strategy. Generate
 - Log repo-specific gotchas, unanticipated side effects, and the fixes or mitigations that resolved them in `GOTCHAS.md` so future work can learn from prior incidents.
 - Prefer reusable system improvements over one-off reminders in task output.
 
+### Audit upstream syncs for privacy and telemetry
+- Never port telemetry, analytics, crash reporting, usage tracking, update-check phone-home, or any other feature that collects or transmits user or device information when syncing or porting from upstream.
+- Audit every upstream commit, pull request, and dependency change (including `build.zig.zon` updates) for data collection or outbound network calls before merging, and strip or decline them.
+
 ### Plan carefully to utilize any fitting existing facilities / libraries
 - Do not reinvent a feature or process if it can be created with the help of existing functionality inside of the already-used libraries.
 
@@ -126,6 +130,7 @@ For each change, define a verification plan that matches that strategy. Generate
 - Local-only data (folder roots, local file usage counts, learned and manual abbreviations, native integration tokens/vault secrets) must never be uploaded to the optional sync server.
 - Sensitive fields (such as Bitwarden master passwords and decrypted secrets) must be zeroized after use and never written to logs or unencrypted preference keys.
 - Preserve existing user preferences across renames or upgrades; store settings under `keyspark.*` keys (`src/prefs.zig`) and automatically migrate both legacy `dev.nanoui.nanolight` defaults and in-store `nanolight.*` keys on startup rather than discarding shortcuts, folders, or abbreviations.
+- No telemetry or unsolicited phone-home: never introduce or port upstream analytics, crash reporting, usage tracking, or automatic update-check phone-home endpoints.
 
 ### Architecture and boundaries
 - `src/main.zig` and `src/prefs.zig` own the native window lifecycle, hotkeys, menu bar item, centralized `keyspark.*` preference keys and migration, sync wiring, and background runners.

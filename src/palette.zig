@@ -26,3 +26,13 @@ pub fn palette(dark: bool) Palette {
         .fill = if (pc) ui.Color.hex(0xf9f9fa) else ui.Color.white.alpha(0.45),
     };
 }
+
+/// Echo the field's accent in the list's selection highlight.
+pub fn resultSelection(th: ui.Theme) ui.Color {
+    return th.accent.alpha(if (th.dark) 0.22 else 0.11);
+}
+
+/// Pull the accent toward the foreground for contrast on glass.
+pub fn matchColor(th: ui.Theme, p: Palette) ui.Color {
+    return th.accent.mix(p.text, if (th.dark) 0.52 else 0.36);
+}

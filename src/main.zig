@@ -122,7 +122,12 @@ pub const Live = struct {
     fn host(l: *Live) view.Host {
         const bind = @import("settings_bind.zig");
         bind.box.ctx = l;
-        return .{ .ctx = l, .open = open, .hide = hide, .resize = resize, .suggest = ask, .preview = if (mac) showPage else null, .settings = &bind.box, .browse = if (l.app.flags.hidden) null else rc.browse, .home = if (l.env) |env| env.get("HOME") orelse env.get("USERPROFILE") else null, .system = systemCommand };
+        return .{ .ctx = l, .open = open, .app_action = appAction, .hide = hide, .resize = resize, .recenter = if (mac) recenter else null, .suggest = ask, .preview = if (mac) showPage else null, .settings = &bind.box, .browse = if (l.app.flags.hidden) null else rc.browse, .home = if (l.env) |env| env.get("HOME") orelse env.get("USERPROFILE") else null, .system = systemCommand };
+    }
+
+    fn appAction(ctx: *anyopaque, action: @import("app_actions.zig").Action, path: []const u8) bool {
+        const l: *Live = @ptrCast(@alignCast(ctx));
+        return @import("app_actions.zig").run(l.app.io, action, path);
     }
 
     /// A system command's row (system_actions.zig does it).
@@ -263,7 +268,7 @@ pub const Live = struct {
     fn send(l: *Live) void {
         const q = l.asking[0..l.asking_len];
         // Typed on, or turned off, while it waited.
-        if (!l.s.suggest_on or !suggest.same(q, l.s.query.text())) return;
+        if (!l.s.suggest_on or !suggest.same(q, l.s.query.text()) or l.s.library.exact(q) != null) return;
         const a = l.app.gpa.create(Ask) catch return;
         a.* = .{ .live = l, .len = q.len };
         @memcpy(a.text[0..q.len], q);
@@ -411,9 +416,16 @@ pub const Live = struct {
     /// The window (or the Mac's glass under the panel) to its height.
     fn resize(ctx: *anyopaque, h: f32) void {
         const l: *Live = @ptrCast(@alignCast(ctx));
-        // The panel grew or shrank under a still pointer.
-        l.through.update();
         if (l.window) |w| panel.resize(w, h, &l.preview);
+        // The panel grew or moved under a still pointer.
+        l.through.update();
+    }
+
+    fn recenter(ctx: *anyopaque) void {
+        if (comptime !mac) return;
+        const l: *Live = @ptrCast(@alignCast(ctx));
+        if (l.window) |w| panel.recenter(w, l.kv, l.s.last_h);
+        l.through.update();
     }
 
     fn toggle(ctx: *anyopaque) void {
@@ -737,6 +749,9 @@ pub fn main(init: std.process.Init) !void {
     defer s.query.deinit();
     defer s.settings_ui.server.deinit();
     defer s.settings_ui.alias_query.deinit();
+    if (!app.flags.hidden) s.library = @import("personal.zig").Library.load(kv, init.gpa);
+    defer s.library.deinit();
+    defer s.actions.deinit();
     var live: Live = .{ .app = app, .s = &s, .o = &o, .kv = kv, .choice = shortcut.load(kv, init.gpa), .env = init.environ_map };
     live.folders.load(kv, init.gpa, init.environ_map.get("HOME"));
     // Scan apps once at startup; panel opening checks folder mtimes via rc.refresh.

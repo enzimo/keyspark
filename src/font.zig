@@ -1,4 +1,4 @@
-//! Keyspark's typeface: Nanosans 0.0.3, Geist with softened corners
+//! Keyspark's typeface: Nanosans 0.0.4, Geist with softened corners
 //! (github.com/justrach/nanofont; SIL Open Font License 1.1, src/fonts/OFL.txt).
 //! Its four upright weights are in the binary, registered for this process
 //! alone; what it has no glyph for (⌘ ⌥ ⌃ ⌫) comes from the system's fonts,
