@@ -120,6 +120,12 @@ For each change, define a verification plan that matches that strategy. Generate
 - Never port telemetry, analytics, crash reporting, usage tracking, update-check phone-home, or any other feature that collects or transmits user or device information when syncing or porting from upstream.
 - Audit every upstream commit, pull request, and dependency change (including `build.zig.zon` updates) for data collection or outbound network calls before merging, and strip or decline them.
 
+### Keep template files up to date
+- Run `python3 scripts/template_version.py check` at the start of a new task or session (the check is cached locally for 48 hours; pass `--force` to check upstream immediately).
+- If the status is `UP_TO_DATE`, `SKIPPED`, `SELF_REPO`, or `OFFLINE`, proceed with the user's task without interrupting them.
+- If the status is `UPDATE_AVAILABLE`, summarize the version change, changelog highlights, and affected files, and ask the user whether they want to pull in the updates now (`python3 scripts/template_version.py apply`), skip this version (`python3 scripts/template_version.py skip <version>`), or decide later.
+- Never overwrite project customizations or re-add files the project intentionally removed. Review any reported merge conflicts or manual-review files (especially Section 2 of `AGENTS.md`) with the user before committing. See `docs/template-versioning.md`.
+
 ### Plan carefully to utilize any fitting existing facilities / libraries
 - Do not reinvent a feature or process if it can be created with the help of existing functionality inside of the already-used libraries.
 
@@ -162,6 +168,7 @@ Read relevant references first:
 - Read `CONTRIBUTING.md` for the rules on personal details and the checks that enforce them.
 - Read `GOTCHAS.md` for repo-specific lessons, failure patterns, and mitigations discovered during prior work.
 - Read `docs/legal-compliance.md` for US legal compliance requirements, European law warning rules, and the baseline legal-risk audit checklist.
+- Read `docs/template-versioning.md` and `TEMPLATE_CHANGELOG.md` for how template versions are tracked, checked, and applied.
 - Read `ui/DESIGN.md` before making UI changes.
 - Read relevant files in `docs/` when present for deeper design, operator, or subsystem documentation related to the area being changed.
 

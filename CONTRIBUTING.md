@@ -142,3 +142,12 @@ scan.
 
 5. On GitHub, keep the `Personal details` workflow required for merging if
    the repository uses branch protection or rulesets.
+
+## Template versioning and updates
+
+This repository tracks its template version in `.template-version.json` and
+records upstream template changes in `TEMPLATE_CHANGELOG.md`. Check for updates
+with `python3 scripts/template_version.py check` (cached every 48 hours; use
+`--force` to check immediately) and apply approved updates with
+`python3 scripts/template_version.py apply`. See `docs/template-versioning.md`
+for details.
